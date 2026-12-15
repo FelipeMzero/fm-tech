@@ -438,6 +438,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [supabaseConfig.url, supabaseConfig.anonKey]);
 
+  // Keep-alive periódico enquanto o sistema estiver aberto (a cada 5 minutos)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      withSupabase((client) => client.from('issuer_settings').select('id').limit(1));
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [supabaseConfig.url, supabaseConfig.anonKey]);
+
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanPass = pass.trim();
