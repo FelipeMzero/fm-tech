@@ -26,7 +26,7 @@ import { LayoutDashboard, Wrench, ShoppingCart, CreditCard, Menu, Check, Copy } 
 import { getTokenFromUrl, buildPublicOSUrl } from './lib/utils';
 
 export const App: React.FC = () => {
-  const { serviceOrders, clients, setupCompleted, setSetupCompleted, isAuthenticated } = useAppStore();
+  const { serviceOrders, clients, setupCompleted, setSetupCompleted, isAuthenticated, isInitializing } = useAppStore();
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [isOpeningSetup, setIsOpeningSetup] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -202,6 +202,19 @@ export const App: React.FC = () => {
     setPortalToken(token);
     setActiveTab('portal');
   };
+
+  // Aguarda verificação inicial de sessão e dados do Supabase
+  if (isInitializing) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6 font-sans antialiased">
+        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-orange-500 to-amber-600 flex items-center justify-center text-white shadow-lg shadow-orange-500/25 font-black text-lg mb-4 animate-pulse">
+          FM
+        </div>
+        <p className="text-sm font-semibold text-white">Conectando ao Supabase...</p>
+        <p className="text-xs text-slate-400 mt-1">Verificando configurações e sessão existente</p>
+      </div>
+    );
+  }
 
   // 1. Tela de Setup Inicial do FM Tech (Supabase + Dados + Admin)
   if (!setupCompleted || isOpeningSetup || activeTab === 'setup') {

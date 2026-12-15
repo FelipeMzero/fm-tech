@@ -25,13 +25,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onOpenSetup
     if (savedCreds) {
       try {
         const parsed = JSON.parse(savedCreds);
-        return parsed.email || 'admin@fmtech.com.br';
+        if (parsed.email) return parsed.email;
       } catch {}
     }
-    return 'admin@fmtech.com.br';
+    return issuer.email || '';
   });
 
-  const [password, setPassword] = useState<string>('admin123');
+  const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');

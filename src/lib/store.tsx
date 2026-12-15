@@ -116,6 +116,8 @@ interface AppStoreContextType {
   // Setup Inicial FM Tech
   setupCompleted: boolean;
   setSetupCompleted: (val: boolean) => void;
+  isInitializing: boolean;
+  syncFromSupabase: () => Promise<void>;
 
   // Autenticação & Sessão (FM Tech)
   isAuthenticated: boolean;
@@ -139,6 +141,20 @@ interface AppStoreContextType {
 }
 
 const AppStoreContext = createContext<AppStoreContextType | null>(null);
+
+const generateUUID = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+};
+
+const isValidUUID = (val?: string): boolean =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
 const STORAGE_KEYS = {
   ISSUER: 'mapos_pf_issuer',
@@ -201,10 +217,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   // Setup Inicial State (FM Tech)
+  // Se o Supabase padrão já está configurado, não força o wizard de setup a cada novo acesso/navegador
   const [setupCompleted, setSetupCompletedState] = useState<boolean>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.SETUP_COMPLETED);
-    return saved !== null ? JSON.parse(saved) : false;
+    if (saved !== null) return JSON.parse(saved);
+    return Boolean(DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_KEY);
   });
+
+  const [isInitializing, setIsInitializing] = useState<boolean>(true);
 
   const setSetupCompleted = (val: boolean) => {
     setSetupCompletedState(val);
@@ -218,6 +238,205 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const isAuthenticated = currentUser !== null;
+
+  const withSupabase = (fn: (client: ReturnType<typeof getSupabaseClient>) => PromiseLike<any> | void) => {
+    try {
+      const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+      if (client) {
+        Promise.resolve(fn(client)).catch((err) => {
+          console.warn('Erro ao sincronizar com Supabase:', err);
+        });
+      }
+    } catch (err) {
+      console.warn('Supabase indisponível:', err);
+    }
+  };
+
+  const syncFromSupabase = async (customClient?: ReturnType<typeof getSupabaseClient>) => {
+    const client = customClient || getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+    if (!client) return;
+
+    try {
+      const [
+        issuerRes,
+        clientsRes,
+        productsRes,
+        servicesRes,
+        warrantyRes,
+        osRes,
+        salesRes,
+        financeRes,
+        usersRes,
+        auditRes,
+      ] = await Promise.all([
+        client.from('issuer_settings').select('*').limit(1).maybeSingle(),
+        client.from('clients').select('*').order('created_at', { ascending: false }),
+        client.from('products').select('*').order('created_at', { ascending: false }),
+        client.from('services').select('*').order('created_at', { ascending: false }),
+        client.from('warranty_terms').select('*').order('created_at', { ascending: false }),
+        client.from('service_orders').select('*').order('created_at', { ascending: false }),
+        client.from('sales').select('*').order('created_at', { ascending: false }),
+        client.from('financial_transactions').select('*').order('created_at', { ascending: false }),
+        client.from('user_profiles').select('*').order('created_at', { ascending: false }),
+        client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
+      ]);
+
+      if (!issuerRes.error && issuerRes.data) {
+        setIssuer(prev => {
+          const merged: IssuerSettings = {
+            ...prev,
+            ...issuerRes.data,
+            updated_at: issuerRes.data.updated_at || new Date().toISOString(),
+          };
+          localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(merged));
+          return merged;
+        });
+        setSetupCompleted(true);
+      }
+
+      if (!clientsRes.error && clientsRes.data && clientsRes.data.length > 0) {
+        setClients(clientsRes.data as Client[]);
+        localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(clientsRes.data));
+      }
+
+      if (!productsRes.error && productsRes.data && productsRes.data.length > 0) {
+        setProducts(productsRes.data as Product[]);
+        localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(productsRes.data));
+      }
+
+      if (!servicesRes.error && servicesRes.data && servicesRes.data.length > 0) {
+        setServices(servicesRes.data as ServiceItem[]);
+        localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(servicesRes.data));
+      }
+
+      if (!warrantyRes.error && warrantyRes.data && warrantyRes.data.length > 0) {
+        setWarrantyTerms(warrantyRes.data as WarrantyTerm[]);
+        localStorage.setItem(STORAGE_KEYS.WARRANTY, JSON.stringify(warrantyRes.data));
+      }
+
+      if (!osRes.error && osRes.data && osRes.data.length > 0) {
+        const mappedOrders: ServiceOrder[] = osRes.data.map((o: any) => ({
+          ...o,
+          services: o.services || [],
+          products: o.products || [],
+          licenses: o.licenses || [],
+          attachments: o.attachments || [],
+          timeline_notes: o.timeline_notes || [],
+          physical_condition_checklist: o.physical_condition_checklist || {
+            riscos: false,
+            trincos: false,
+            parafusos_faltando: false,
+            molhado: false,
+            nao_liga: false,
+          },
+        }));
+        setServiceOrders(mappedOrders);
+        localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(mappedOrders));
+      }
+
+      if (!salesRes.error && salesRes.data && salesRes.data.length > 0) {
+        const mappedSales: Sale[] = salesRes.data.map((s: any) => ({
+          ...s,
+          items: s.items || [],
+        }));
+        setSales(mappedSales);
+        localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(mappedSales));
+      }
+
+      if (!financeRes.error && financeRes.data && financeRes.data.length > 0) {
+        setTransactions(financeRes.data as FinancialTransaction[]);
+        localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(financeRes.data));
+      }
+
+      if (!usersRes.error && usersRes.data && usersRes.data.length > 0) {
+        const mappedUsers: UserProfile[] = usersRes.data.map((u: any) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email || '',
+          cpf: u.cpf,
+          phone: u.phone,
+          role: u.role || 'admin',
+          active: u.active ?? true,
+          created_at: u.created_at || new Date().toISOString(),
+        }));
+        setUsers(mappedUsers);
+        localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(mappedUsers));
+      }
+
+      if (!auditRes.error && auditRes.data && auditRes.data.length > 0) {
+        const mappedLogs: AuditLog[] = auditRes.data.map((a: any) => ({
+          id: a.id,
+          user_id: a.user_id,
+          user_name: a.user_name || 'Sistema',
+          module: a.entity || 'Sistema',
+          action: a.action,
+          details: typeof a.details === 'string' ? a.details : JSON.stringify(a.details || ''),
+          created_at: a.created_at || new Date().toISOString(),
+        }));
+        setAuditLogs(mappedLogs);
+        localStorage.setItem(STORAGE_KEYS.AUDIT, JSON.stringify(mappedLogs));
+      }
+    } catch (err) {
+      console.warn('Erro ao carregar dados do Supabase:', err);
+    }
+  };
+
+  // Inicialização: verifica dados do emitente e sessão ativa no Supabase
+  useEffect(() => {
+    let active = true;
+    const bootstrapSupabase = async () => {
+      try {
+        const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+        if (!client) return;
+
+        // Busca issuer_settings público para exibir dados reais já na tela de Login
+        const { data: issuerRow } = await client
+          .from('issuer_settings')
+          .select('*')
+          .limit(1)
+          .maybeSingle();
+
+        if (active && issuerRow) {
+          setIssuer(prev => {
+            const merged: IssuerSettings = {
+              ...prev,
+              ...issuerRow,
+              updated_at: issuerRow.updated_at || new Date().toISOString(),
+            };
+            localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(merged));
+            return merged;
+          });
+          setSetupCompleted(true);
+        }
+
+        // Restaura sessão ativa do Supabase Auth se houver
+        const { data: sessionData } = await client.auth.getSession();
+        if (active && sessionData?.session?.user) {
+          const authUser = sessionData.session.user;
+          const loggedUser: UserProfile = {
+            id: authUser.id,
+            name: authUser.user_metadata?.name || authUser.email?.split('@')[0] || 'Administrador',
+            email: authUser.email || '',
+            role: authUser.user_metadata?.role || 'admin',
+            active: true,
+            created_at: authUser.created_at || new Date().toISOString(),
+          };
+          setCurrentUser(loggedUser);
+          localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
+          await syncFromSupabase(client);
+        }
+      } catch (err) {
+        console.warn('Bootstrap Supabase:', err);
+      } finally {
+        if (active) setIsInitializing(false);
+      }
+    };
+
+    bootstrapSupabase();
+    return () => {
+      active = false;
+    };
+  }, [supabaseConfig.url, supabaseConfig.anonKey]);
 
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
@@ -243,6 +462,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
           setCurrentUser(loggedUser);
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
+          await syncFromSupabase(client);
           addAuditLog('Autenticação', 'LOGIN', `Login com sucesso via Supabase Auth: ${cleanEmail}`, loggedUser.name);
           return { success: true };
         }
@@ -370,6 +590,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIssuer(prev => {
       const updated = { ...prev, ...data, updated_at: new Date().toISOString() };
       localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(updated));
+      withSupabase(async (client) => {
+        const { id, ...payload } = updated;
+        if (isValidUUID(id)) {
+          await client.from('issuer_settings').upsert({ id, ...payload });
+        } else {
+          const { data: existing } = await client.from('issuer_settings').select('id').limit(1).maybeSingle();
+          if (existing?.id) {
+            await client.from('issuer_settings').update(payload).eq('id', existing.id);
+          } else {
+            await client.from('issuer_settings').insert(payload);
+          }
+        }
+      });
       return updated;
     });
   };
@@ -383,12 +616,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addClient = (clientData: Omit<Client, 'id' | 'created_at'>): Client => {
     const newClient: Client = {
       ...clientData,
-      id: 'cli-' + Date.now(),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
     };
     const updated = [newClient, ...clients];
     setClients(updated);
     localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(updated));
+    withSupabase((client) => client.from('clients').upsert(newClient));
     return newClient;
   };
 
@@ -396,12 +630,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = clients.map(c => c.id === id ? { ...c, ...patch } : c);
     setClients(updated);
     localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('clients').update(patch).eq('id', id));
+    }
   };
 
   const deleteClient = (id: string) => {
     const updated = clients.filter(c => c.id !== id);
     setClients(updated);
     localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('clients').delete().eq('id', id));
+    }
   };
 
   // Products & Stock Movements
@@ -418,12 +658,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addProduct = (p: Omit<Product, 'id' | 'created_at'>): Product => {
     const newProd: Product = {
       ...p,
-      id: 'prod-' + Date.now(),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
     };
     const updated = [newProd, ...products];
     setProducts(updated);
     localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
+    withSupabase((client) => client.from('products').upsert(newProd));
     return newProd;
   };
 
@@ -431,12 +672,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = products.map(p => p.id === id ? { ...p, ...patch } : p);
     setProducts(updated);
     localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('products').update(patch).eq('id', id));
+    }
   };
 
   const deleteProduct = (id: string) => {
     const updated = products.filter(p => p.id !== id);
     setProducts(updated);
     localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('products').delete().eq('id', id));
+    }
   };
 
   const adjustStock = (productId: string, quantityChange: number, type: 'entrada' | 'saida' | 'ajuste', reason: string) => {
@@ -556,12 +803,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addService = (s: Omit<ServiceItem, 'id' | 'created_at'>): ServiceItem => {
     const newServ: ServiceItem = {
       ...s,
-      id: 'serv-' + Date.now(),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
     };
     const updated = [newServ, ...services];
     setServices(updated);
     localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(updated));
+    withSupabase((client) => client.from('services').upsert(newServ));
     return newServ;
   };
 
@@ -569,12 +817,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = services.map(s => s.id === id ? { ...s, ...patch } : s);
     setServices(updated);
     localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('services').update(patch).eq('id', id));
+    }
   };
 
   const deleteService = (id: string) => {
     const updated = services.filter(s => s.id !== id);
     setServices(updated);
     localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('services').delete().eq('id', id));
+    }
   };
 
   // Warranty Terms
@@ -939,15 +1193,26 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return saved ? JSON.parse(saved) : initialFinancialTransactions;
   });
 
+  const toSupabaseTransaction = (tx: FinancialTransaction) => {
+    const { client_name, os_number, client_id, service_order_id, sale_id, ...rest } = tx;
+    return {
+      ...rest,
+      client_id: isValidUUID(client_id) ? client_id : null,
+      service_order_id: isValidUUID(service_order_id) ? service_order_id : null,
+      sale_id: isValidUUID(sale_id) ? sale_id : null,
+    };
+  };
+
   const addTransaction = (tx: Omit<FinancialTransaction, 'id' | 'created_at'>): FinancialTransaction => {
     const newTx: FinancialTransaction = {
       ...tx,
-      id: 'fin-' + Date.now(),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
     };
     const updated = [newTx, ...transactions];
     setTransactions(updated);
     localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(updated));
+    withSupabase((client) => client.from('financial_transactions').upsert(toSupabaseTransaction(newTx)));
     return newTx;
   };
 
@@ -955,6 +1220,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = transactions.map(t => t.id === id ? { ...t, ...patch } : t);
     setTransactions(updated);
     localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      const { client_name, os_number, ...dbPatch } = patch;
+      withSupabase((client) => client.from('financial_transactions').update(dbPatch).eq('id', id));
+    }
   };
 
   const markTransactionAsPaid = (id: string, paymentDate?: string, paymentMethod?: PaymentMethod) => {
@@ -974,6 +1243,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = transactions.filter(t => t.id !== id);
     setTransactions(updated);
     localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('financial_transactions').delete().eq('id', id));
+    }
   };
 
   // 7. Usuários e Equipe Técnica (Módulo Map-OS)
@@ -1231,6 +1503,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateSupabaseConfig,
         setupCompleted,
         setSetupCompleted,
+        isInitializing,
+        syncFromSupabase,
         isAuthenticated,
         currentUser,
         login,
