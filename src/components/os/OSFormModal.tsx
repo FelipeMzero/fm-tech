@@ -422,58 +422,60 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh]">
+      <div className="bg-white dark:bg-slate-900 w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[92vh] overflow-hidden">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-              <Wrench className="w-4 h-4" />
+        <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-slate-50 to-white dark:from-slate-900 dark:to-slate-900/80">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-blue-600/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 border border-blue-500/20">
+              <Wrench className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
                 {osToEdit ? `Editar Ordem de Serviço #${osToEdit.os_number}` : 'Nova Ordem de Serviço'}
               </h2>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                 Emitente: {issuer.full_name} • CPF: {issuer.cpf}
               </span>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Abas */}
-        <div className="flex border-b border-slate-200 dark:border-slate-800 px-6 gap-2 bg-slate-50 dark:bg-slate-900/50 text-xs font-semibold overflow-x-auto">
+        <div className="shrink-0 grid grid-cols-2 sm:flex sm:flex-wrap border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-2.5 gap-1.5 bg-slate-50/90 dark:bg-slate-900/70 text-xs font-semibold">
           {(osType === 'licenca_digital'
             ? [
-                { id: 'geral', label: '1. Cliente & Licença Digital' },
-                { id: 'laudos', label: '2. Requisitos & Procedimento' },
-                { id: 'licencas', label: `3. Chaves & Licenças (${osLicenses.length})` },
-                { id: 'servicos', label: `4. Serviços de Instalação (${osServices.length})` },
-                { id: 'totais', label: `5. Valores & Pagamento (${formatCurrency(totalAmount)})` },
+                { id: 'geral', label: '1. Cliente & Licença' },
+                { id: 'laudos', label: '2. Procedimento' },
+                { id: 'licencas', label: `3. Licenças (${osLicenses.length})` },
+                { id: 'servicos', label: `4. Serviços (${osServices.length})` },
+                { id: 'totais', label: `5. Valores (${formatCurrency(totalAmount)})` },
               ]
             : [
-                { id: 'geral', label: osType === 'hibrido' ? '1. Equipamento & Licença' : '1. Cliente & Equipamento' },
-                { id: 'laudos', label: '2. Defeito & Diagnóstico' },
+                { id: 'geral', label: osType === 'hibrido' ? '1. Equip. & Licença' : '1. Cliente & Equip.' },
+                { id: 'laudos', label: '2. Defeito & Laudo' },
                 { id: 'servicos', label: `3. Serviços (${osServices.length})` },
                 { id: 'produtos', label: `4. Peças (${osProducts.length})` },
-                { id: 'licencas', label: `5. Licenças Digitais (${osLicenses.length})` },
+                { id: 'licencas', label: `5. Licenças (${osLicenses.length})` },
                 { id: 'anexos', label: `6. Fotos (${attachments.length})` },
                 { id: 'totais', label: `7. Valores (${formatCurrency(totalAmount)})` },
               ]
           ).map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setActiveTab(tab.id as any)}
-              className={`py-3 px-3 border-b-2 transition-all whitespace-nowrap ${
+              className={`py-2 px-3 rounded-lg transition-all text-left sm:text-center truncate ${
                 activeTab === tab.id
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 font-bold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-blue-600 text-white shadow-sm font-bold'
+                  : 'bg-white/70 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
               {tab.label}
@@ -481,8 +483,43 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
           ))}
         </div>
 
+        {/* Faixa de Resumo Rápido (peças, serviços e total sempre visíveis ao abrir a OS) */}
+        <div className="shrink-0 px-5 sm:px-6 py-2 bg-slate-100/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('servicos')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition"
+            >
+              <Wrench className="w-3.5 h-3.5 text-blue-500" />
+              <span>Serviços: <strong>{osServices.length}</strong> ({formatCurrency(servicesTotal)})</span>
+            </button>
+            {osType !== 'licenca_digital' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('produtos')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition"
+              >
+                <Package className="w-3.5 h-3.5 text-amber-500" />
+                <span>Peças: <strong>{osProducts.length}</strong> ({formatCurrency(productsTotal)})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('licencas')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Licenças: <strong>{osLicenses.length}</strong> ({formatCurrency(licensesTotal)})</span>
+            </button>
+          </div>
+          <div className="font-bold text-emerald-600 dark:text-emerald-400">
+            Total da OS: {formatCurrency(totalAmount)}
+          </div>
+        </div>
+
         {/* Corpo do Formulário */}
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto flex-1 space-y-5">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 overflow-y-auto min-h-0 flex-1 space-y-5">
           {/* ABA 1: CLIENTE E EQUIPAMENTO / LICENÇA */}
           {activeTab === 'geral' && (
             <div className="space-y-4">
@@ -992,11 +1029,11 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
           {/* ABA 3: SERVIÇOS */}
           {activeTab === 'servicos' && (
             <div className="space-y-4">
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   value={selectedServiceId}
                   onChange={(e) => setSelectedServiceId(e.target.value)}
-                  className="flex-1 text-xs p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  className="flex-1 min-w-0 text-xs p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 >
                   <option value="">Selecione um serviço do catálogo...</option>
                   {services.map((s) => (
@@ -1018,12 +1055,12 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
               </div>
 
               {osServices.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-lg">
+                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-xl">
                   Nenhum serviço adicionado a esta OS ainda.
                 </div>
               ) : (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+                  <table className="w-full min-w-[520px] text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                       <tr>
                         <th className="p-2.5">Serviço</th>
@@ -1263,11 +1300,11 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
           {/* ABA 4: PEÇAS E PRODUTOS */}
           {activeTab === 'produtos' && (
             <div className="space-y-4">
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   value={selectedProductId}
                   onChange={(e) => setSelectedProductId(e.target.value)}
-                  className="flex-1 text-xs p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  className="flex-1 min-w-0 text-xs p-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 >
                   <option value="">Selecione uma peça do estoque...</option>
                   {products.map((p) => (
@@ -1289,12 +1326,12 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
               </div>
 
               {osProducts.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-lg">
+                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-xl">
                   Nenhuma peça vinculada a esta OS.
                 </div>
               ) : (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                       <tr>
                         <th className="p-2.5">Peça / Produto</th>
@@ -1365,177 +1402,6 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
             </div>
           )}
 
-          {/* ABA 5: LICENÇAS DIGITAIS */}
-          {activeTab === 'licencas' && (
-            <div className="space-y-4">
-              <div className="bg-emerald-50/50 dark:bg-emerald-950/20 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Vincular Chave / Produto Digital do Estoque
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomLicenseOpen(!isCustomLicenseOpen)}
-                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                  >
-                    {isCustomLicenseOpen ? 'Fechar Chave Avulsa' : '+ Inserir Chave Avulsa'}
-                  </button>
-                </div>
-
-                {!isCustomLicenseOpen ? (
-                  <div className="flex gap-2">
-                    <select
-                      value={selectedLicenseId}
-                      onChange={(e) => setSelectedLicenseId(e.target.value)}
-                      className="flex-1 text-xs p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    >
-                      <option value="">Selecione uma licença disponível no acervo...</option>
-                      {licenses
-                        .filter(l => l.status === 'disponivel' || osLicenses.some(item => item.license_id === l.id))
-                        .map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name} — {formatCurrency(l.sale_price)} [Chave: {l.license_key.slice(0, 5)}•••••{l.license_key.slice(-5)}]
-                          </option>
-                        ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={handleAddLicenseFromStock}
-                      disabled={!selectedLicenseId}
-                      className="px-4 py-2 bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1 shrink-0 shadow-sm transition-all"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Adicionar Licença</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        placeholder="Nome (ex: Windows 11 Pro)"
-                        value={customLicenseName}
-                        onChange={(e) => setCustomLicenseName(e.target.value)}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Chave Serial (XXXXX-XXXXX...)"
-                        value={customLicenseKey}
-                        onChange={(e) => setCustomLicenseKey(e.target.value.toUpperCase())}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono uppercase"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="Valor (R$)"
-                        value={customLicensePrice || ''}
-                        onChange={(e) => setCustomLicensePrice(parseFloat(e.target.value) || 0)}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsCustomLicenseOpen(false)}
-                        className="px-3 py-1.5 text-[11px] border rounded"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleAddCustomLicense}
-                        className="px-3 py-1.5 text-[11px] bg-emerald-600 text-white font-semibold rounded hover:bg-emerald-700"
-                      >
-                        Inserir na OS
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {osLicenses.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-lg space-y-1">
-                  <KeyRound className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-                  <p>Nenhuma licença digital vinculada a esta Ordem de Serviço.</p>
-                  <p className="text-[10px] text-slate-400">
-                    Selecione uma licença do acervo acima para adicionar à OS e emitir na nota/termo do cliente.
-                  </p>
-                </div>
-              ) : (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
-                      <tr>
-                        <th className="p-2.5">Produto Digital</th>
-                        <th className="p-2.5">Chave de Ativação (Serial Key)</th>
-                        <th className="p-2.5 w-28 text-right">Valor Venda</th>
-                        <th className="p-2.5 w-16 text-center">Ação</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {osLicenses.map((item, idx) => {
-                        const isCopied = copiedKeyId === item.id;
-                        return (
-                          <tr key={idx}>
-                            <td className="p-2.5 font-medium">
-                              <div className="flex items-center gap-1.5">
-                                <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>{item.name}</span>
-                              </div>
-                            </td>
-                            <td className="p-2.5 font-mono text-slate-800 dark:text-slate-200">
-                              <div className="flex items-center gap-1.5">
-                                <code className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[11px] font-bold">
-                                  {item.license_key}
-                                </code>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyKey(item.id, item.license_key)}
-                                  className="p-1 text-slate-400 hover:text-emerald-600"
-                                  title="Copiar chave"
-                                >
-                                  {isCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                                </button>
-                              </div>
-                            </td>
-                            <td className="p-2.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={item.unit_price}
-                                onChange={(e) => {
-                                  const p = parseFloat(e.target.value) || 0;
-                                  const updated = [...osLicenses];
-                                  updated[idx].unit_price = p;
-                                  setOsLicenses(updated);
-                                }}
-                                className="w-20 p-1 text-right rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
-                            </td>
-                            <td className="p-2.5 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveLicense(item.id)}
-                                className="p-1 text-rose-500 hover:text-rose-700"
-                                title="Remover da OS"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* ABA 5: ANEXOS E FOTOS */}
           {activeTab === 'anexos' && (
@@ -1609,177 +1475,6 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
             </div>
           )}
 
-          {/* ABA 5: LICENÇAS DIGITAIS */}
-          {activeTab === 'licencas' && (
-            <div className="space-y-4">
-              <div className="bg-emerald-50/50 dark:bg-emerald-950/20 p-4 rounded-xl border border-emerald-200 dark:border-emerald-800/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                      Vincular Chave / Produto Digital do Estoque
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomLicenseOpen(!isCustomLicenseOpen)}
-                    className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                  >
-                    {isCustomLicenseOpen ? 'Fechar Chave Avulsa' : '+ Inserir Chave Avulsa'}
-                  </button>
-                </div>
-
-                {!isCustomLicenseOpen ? (
-                  <div className="flex gap-2">
-                    <select
-                      value={selectedLicenseId}
-                      onChange={(e) => setSelectedLicenseId(e.target.value)}
-                      className="flex-1 text-xs p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    >
-                      <option value="">Selecione uma licença disponível no acervo...</option>
-                      {licenses
-                        .filter(l => l.status === 'disponivel' || osLicenses.some(item => item.license_id === l.id))
-                        .map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name} — {formatCurrency(l.sale_price)} [Chave: {l.license_key.slice(0, 5)}•••••{l.license_key.slice(-5)}]
-                          </option>
-                        ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={handleAddLicenseFromStock}
-                      disabled={!selectedLicenseId}
-                      className="px-4 py-2 bg-emerald-600 disabled:opacity-50 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1 shrink-0 shadow-sm transition-all"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Adicionar Licença</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        placeholder="Nome (ex: Windows 11 Pro)"
-                        value={customLicenseName}
-                        onChange={(e) => setCustomLicenseName(e.target.value)}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Chave Serial (XXXXX-XXXXX...)"
-                        value={customLicenseKey}
-                        onChange={(e) => setCustomLicenseKey(e.target.value.toUpperCase())}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono uppercase"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="Valor (R$)"
-                        value={customLicensePrice || ''}
-                        onChange={(e) => setCustomLicensePrice(parseFloat(e.target.value) || 0)}
-                        className="text-xs p-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
-                      />
-                    </div>
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsCustomLicenseOpen(false)}
-                        className="px-3 py-1.5 text-[11px] border rounded"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleAddCustomLicense}
-                        className="px-3 py-1.5 text-[11px] bg-emerald-600 text-white font-semibold rounded hover:bg-emerald-700"
-                      >
-                        Inserir na OS
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {osLicenses.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs border border-dashed rounded-lg space-y-1">
-                  <KeyRound className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
-                  <p>Nenhuma licença digital vinculada a esta Ordem de Serviço.</p>
-                  <p className="text-[10px] text-slate-400">
-                    Selecione uma licença do acervo acima para adicionar à OS e emitir na nota/termo do cliente.
-                  </p>
-                </div>
-              ) : (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
-                      <tr>
-                        <th className="p-2.5">Produto Digital</th>
-                        <th className="p-2.5">Chave de Ativação (Serial Key)</th>
-                        <th className="p-2.5 w-28 text-right">Valor Venda</th>
-                        <th className="p-2.5 w-16 text-center">Ação</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {osLicenses.map((item, idx) => {
-                        const isCopied = copiedKeyId === item.id;
-                        return (
-                          <tr key={idx}>
-                            <td className="p-2.5 font-medium">
-                              <div className="flex items-center gap-1.5">
-                                <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>{item.name}</span>
-                              </div>
-                            </td>
-                            <td className="p-2.5 font-mono text-slate-800 dark:text-slate-200">
-                              <div className="flex items-center gap-1.5">
-                                <code className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[11px] font-bold">
-                                  {item.license_key}
-                                </code>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyKey(item.id, item.license_key)}
-                                  className="p-1 text-slate-400 hover:text-emerald-600"
-                                  title="Copiar chave"
-                                >
-                                  {isCopied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                                </button>
-                              </div>
-                            </td>
-                            <td className="p-2.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={item.unit_price}
-                                onChange={(e) => {
-                                  const p = parseFloat(e.target.value) || 0;
-                                  const updated = [...osLicenses];
-                                  updated[idx].unit_price = p;
-                                  setOsLicenses(updated);
-                                }}
-                                className="w-20 p-1 text-right rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
-                              />
-                            </td>
-                            <td className="p-2.5 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveLicense(item.id)}
-                                className="p-1 text-rose-500 hover:text-rose-700"
-                                title="Remover da OS"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* ABA 6: TOTAIS E PRAZOS */}
           {activeTab === 'totais' && (

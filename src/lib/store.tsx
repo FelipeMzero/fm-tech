@@ -264,6 +264,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         servicesRes,
         warrantyRes,
         osRes,
+        osServicesRes,
+        osProductsRes,
+        osAttachmentsRes,
+        osNotesRes,
         salesRes,
         financeRes,
         usersRes,
@@ -275,6 +279,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         client.from('services').select('*').order('created_at', { ascending: false }),
         client.from('warranty_terms').select('*').order('created_at', { ascending: false }),
         client.from('service_orders').select('*').order('created_at', { ascending: false }),
+        client.from('os_services').select('*'),
+        client.from('os_products').select('*'),
+        client.from('os_attachments').select('*'),
+        client.from('os_timeline_notes').select('*').order('created_at', { ascending: true }),
         client.from('sales').select('*').order('created_at', { ascending: false }),
         client.from('financial_transactions').select('*').order('created_at', { ascending: false }),
         client.from('user_profiles').select('*').order('created_at', { ascending: false }),
@@ -315,13 +323,41 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       if (!osRes.error && osRes.data && osRes.data.length > 0) {
+        const servicesByOs = new Map<string, any[]>();
+        (osServicesRes.data || []).forEach((s: any) => {
+          const list = servicesByOs.get(s.service_order_id) || [];
+          list.push(s);
+          servicesByOs.set(s.service_order_id, list);
+        });
+
+        const productsByOs = new Map<string, any[]>();
+        (osProductsRes.data || []).forEach((p: any) => {
+          const list = productsByOs.get(p.service_order_id) || [];
+          list.push(p);
+          productsByOs.set(p.service_order_id, list);
+        });
+
+        const attachmentsByOs = new Map<string, any[]>();
+        (osAttachmentsRes.data || []).forEach((a: any) => {
+          const list = attachmentsByOs.get(a.service_order_id) || [];
+          list.push(a);
+          attachmentsByOs.set(a.service_order_id, list);
+        });
+
+        const notesByOs = new Map<string, any[]>();
+        (osNotesRes.data || []).forEach((n: any) => {
+          const list = notesByOs.get(n.service_order_id) || [];
+          list.push(n);
+          notesByOs.set(n.service_order_id, list);
+        });
+
         const mappedOrders: ServiceOrder[] = osRes.data.map((o: any) => ({
           ...o,
-          services: o.services || [],
-          products: o.products || [],
+          services: servicesByOs.get(o.id) || o.services || [],
+          products: productsByOs.get(o.id) || o.products || [],
           licenses: o.licenses || [],
-          attachments: o.attachments || [],
-          timeline_notes: o.timeline_notes || [],
+          attachments: attachmentsByOs.get(o.id) || o.attachments || [],
+          timeline: notesByOs.get(o.id) || o.timeline || [],
           physical_condition_checklist: o.physical_condition_checklist || {
             riscos: false,
             trincos: false,
@@ -874,8 +910,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? Math.max(...serviceOrders.map(o => o.os_number || 0)) + 1 
       : 1001;
 
+    const newOrderId = generateUUID();
     const newOS: ServiceOrder = {
-      id: 'os-' + Date.now(),
+      id: newOrderId,
       os_number: nextNumber,
       os_type: osData.os_type || 'manutencao',
       digital_service_details: osData.digital_service_details,
@@ -944,28 +981,62 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(updated));
 
     // Sincroniza criação no Supabase se conectado
-    try {
-      const clientSb = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-      if (clientSb) {
-        clientSb.from('service_orders').upsert({
-          os_number: newOS.os_number,
-          public_tracking_token: newOS.public_tracking_token,
-          client_id: newOS.client_id,
-          equipment_type: newOS.equipment_type,
-          brand: newOS.brand,
-          model: newOS.model,
-          serial_imei: newOS.serial_imei,
-          reported_defect: newOS.reported_defect,
-          technical_report: newOS.technical_report,
-          services_total: newOS.services_total,
-          products_total: newOS.products_total,
-          total_amount: newOS.total_amount,
-          status: newOS.status,
-          invoiced: newOS.invoiced,
-          created_at: newOS.created_at,
-        }).then(() => {}, () => {});
+    withSupabase(async (clientSb) => {
+      await clientSb.from('service_orders').upsert({
+        id: newOS.id,
+        os_number: newOS.os_number,
+        public_tracking_token: newOS.public_tracking_token,
+        client_id: isValidUUID(newOS.client_id) ? newOS.client_id : null,
+        warranty_term_id: isValidUUID(newOS.warranty_term_id) ? newOS.warranty_term_id : null,
+        equipment_type: newOS.equipment_type,
+        brand: newOS.brand,
+        model: newOS.model,
+        serial_imei: newOS.serial_imei,
+        unlock_password: newOS.unlock_password,
+        accessories_left: newOS.accessories_left,
+        physical_condition_checklist: newOS.physical_condition_checklist,
+        reported_defect: newOS.reported_defect,
+        technical_report: newOS.technical_report,
+        solution_applied: newOS.solution_applied,
+        internal_observations: newOS.internal_observations,
+        services_total: newOS.services_total,
+        products_total: newOS.products_total,
+        discount_type: newOS.discount_type,
+        discount_value: newOS.discount_value,
+        total_amount: newOS.total_amount,
+        status: newOS.status,
+        invoiced: newOS.invoiced,
+        estimated_delivery_date: newOS.estimated_delivery_date || null,
+        created_at: newOS.created_at,
+      });
+
+      if (newOS.services.length > 0) {
+        await clientSb.from('os_services').insert(
+          newOS.services.map(s => ({
+            service_order_id: newOS.id,
+            service_id: isValidUUID(s.service_id) ? s.service_id : null,
+            name: s.name,
+            quantity: s.quantity,
+            unit_price: s.unit_price,
+            subtotal: s.subtotal,
+          }))
+        );
       }
-    } catch (e) {}
+
+      if (newOS.products.length > 0) {
+        await clientSb.from('os_products').insert(
+          newOS.products.map(p => ({
+            service_order_id: newOS.id,
+            product_id: p.product_id,
+            name: p.name,
+            quantity: p.quantity,
+            unit_price: p.unit_price,
+            subtotal: p.subtotal,
+            stock_deducted: p.stock_deducted,
+          }))
+        );
+      }
+    });
 
     return newOS;
   };
@@ -1038,25 +1109,69 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(updated));
 
     // Sincroniza atualização no Supabase se conectado
-    try {
-      const clientSb = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-      if (clientSb) {
-        clientSb.from('service_orders')
-          .update({
-            status: patch.status,
-            invoiced: patch.invoiced,
-            mp_payment_id: patch.mp_payment_id,
-            mp_payment_status: patch.mp_payment_status,
-            mp_payment_url: patch.mp_payment_url,
-            technical_report: patch.technical_report,
-            solution_applied: patch.solution_applied,
-            total_amount: patch.total_amount,
-            updated_at: new Date().toISOString()
-          })
-          .or(`id.eq.${id},public_tracking_token.eq.${id},os_number.eq.${isNaN(Number(id)) ? 0 : Number(id)}`)
-          .then(() => {}, () => {});
+    withSupabase(async (clientSb) => {
+      const mergedOS = { ...existing, ...patch };
+      await clientSb.from('service_orders')
+        .update({
+          client_id: isValidUUID(mergedOS.client_id) ? mergedOS.client_id : undefined,
+          status: mergedOS.status,
+          invoiced: mergedOS.invoiced,
+          equipment_type: mergedOS.equipment_type,
+          brand: mergedOS.brand,
+          model: mergedOS.model,
+          serial_imei: mergedOS.serial_imei,
+          unlock_password: mergedOS.unlock_password,
+          accessories_left: mergedOS.accessories_left,
+          physical_condition_checklist: mergedOS.physical_condition_checklist,
+          reported_defect: mergedOS.reported_defect,
+          technical_report: mergedOS.technical_report,
+          solution_applied: mergedOS.solution_applied,
+          internal_observations: mergedOS.internal_observations,
+          services_total: mergedOS.services_total,
+          products_total: mergedOS.products_total,
+          discount_type: mergedOS.discount_type,
+          discount_value: mergedOS.discount_value,
+          total_amount: mergedOS.total_amount,
+          mp_payment_id: mergedOS.mp_payment_id,
+          mp_payment_status: mergedOS.mp_payment_status,
+          mp_payment_url: mergedOS.mp_payment_url,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', id);
+
+      if (patch.services && isValidUUID(id)) {
+        await clientSb.from('os_services').delete().eq('service_order_id', id);
+        if (patch.services.length > 0) {
+          await clientSb.from('os_services').insert(
+            patch.services.map(s => ({
+              service_order_id: id,
+              service_id: isValidUUID(s.service_id) ? s.service_id : null,
+              name: s.name,
+              quantity: s.quantity,
+              unit_price: s.unit_price,
+              subtotal: s.subtotal,
+            }))
+          );
+        }
       }
-    } catch (e) {}
+
+      if (patch.products && isValidUUID(id)) {
+        await clientSb.from('os_products').delete().eq('service_order_id', id);
+        if (patch.products.length > 0) {
+          await clientSb.from('os_products').insert(
+            patch.products.map(p => ({
+              service_order_id: id,
+              product_id: p.product_id,
+              name: p.name,
+              quantity: p.quantity,
+              unit_price: p.unit_price,
+              subtotal: p.subtotal,
+              stock_deducted: p.stock_deducted,
+            }))
+          );
+        }
+      }
+    });
   };
 
   const deleteServiceOrder = (id: string) => {
