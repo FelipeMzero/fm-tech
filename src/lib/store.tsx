@@ -368,6 +368,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }));
         setServiceOrders(mappedOrders);
         localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(mappedOrders));
+      } else if (!osRes.error && Array.isArray(osRes.data) && osRes.data.length === 0 && !localStorage.getItem(STORAGE_KEYS.OS)) {
+        // Banco conectado e vazio: não exibe OS fictícias de demonstração
+        setServiceOrders([]);
       }
 
       if (!salesRes.error && salesRes.data && salesRes.data.length > 0) {
