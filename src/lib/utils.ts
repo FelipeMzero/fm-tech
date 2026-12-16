@@ -435,6 +435,36 @@ export function buildPublicOSUrl(os: any, client?: any): string {
 }
 
 /**
+ * Extrai o token/código da OS a partir de um código puro, #número ou URL completa
+ */
+export function extractOSToken(rawInput: string): string {
+  const raw = (rawInput || '').trim();
+  if (!raw) return '';
+
+  // Se vier com ?os=... ou ?token=...
+  if (raw.includes('os=') || raw.includes('token=')) {
+    try {
+      const queryPart = raw.includes('?') ? raw.split('?').slice(1).join('?') : raw;
+      const params = new URLSearchParams(queryPart);
+      const qToken = params.get('os') || params.get('token');
+      if (qToken) return qToken.trim();
+    } catch {}
+  }
+
+  if (raw.includes('/os/')) {
+    const afterOs = raw.split('/os/')[1];
+    return (afterOs ? afterOs.split('?')[0].split('/')[0] : '').trim();
+  }
+
+  if (raw.includes('/acompanhar/')) {
+    const afterAcompanhar = raw.split('/acompanhar/')[1];
+    return (afterAcompanhar ? afterAcompanhar.split('?')[0].split('/')[0] : '').trim();
+  }
+
+  return raw.replace(/^#/, '').trim();
+}
+
+/**
  * Extrai o token de rastreamento da URL atual de forma síncrona
  */
 export function getTokenFromUrl(): string {
@@ -445,13 +475,8 @@ export function getTokenFromUrl(): string {
   const hashParams = hash.includes('?') ? new URLSearchParams(hash.split('?')[1]) : new URLSearchParams();
 
   let token = params.get('os') || params.get('token') || hashParams.get('os') || hashParams.get('token') || '';
-  if (!token && hash.includes('/os/')) {
-    const afterOs = hash.split('/os/')[1];
-    token = afterOs ? afterOs.split('?')[0].split('/')[0] : '';
-  }
-  if (!token && hash.includes('/acompanhar/')) {
-    const afterAcompanhar = hash.split('/acompanhar/')[1];
-    token = afterAcompanhar ? afterAcompanhar.split('?')[0].split('/')[0] : '';
+  if (!token && hash) {
+    token = extractOSToken(hash);
   }
   return token.trim();
 }

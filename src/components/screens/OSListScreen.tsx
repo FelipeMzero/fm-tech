@@ -7,7 +7,8 @@ import {
   formatDateTime, 
   formatPhone, 
   OS_STATUS_DETAILS,
-  buildPublicOSUrl 
+  buildPublicOSUrl,
+  extractOSToken
 } from '../../lib/utils';
 import { OSFormModal } from '../os/OSFormModal';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
@@ -105,10 +106,16 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
     const client = clients.find(c => c.id === os.client_id);
     const matchesStatus = statusFilter === 'todos' || os.status === statusFilter;
     
-    const query = searchTerm.toLowerCase();
+    const query = searchTerm.trim().toLowerCase();
+    const extractedQuery = extractOSToken(searchTerm).toLowerCase();
     const matchesSearch = 
-      !searchTerm ||
+      !query ||
       os.os_number.toString().includes(query) ||
+      (os.public_tracking_token && (
+        os.public_tracking_token.toLowerCase().includes(query) ||
+        (extractedQuery && os.public_tracking_token.toLowerCase() === extractedQuery)
+      )) ||
+      os.id.toLowerCase().includes(query) ||
       (client?.name && client.name.toLowerCase().includes(query)) ||
       os.equipment_type.toLowerCase().includes(query) ||
       (os.brand && os.brand.toLowerCase().includes(query)) ||

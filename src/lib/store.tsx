@@ -1192,6 +1192,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = serviceOrders.filter(o => o.id !== id);
     setServiceOrders(updated);
     localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(updated));
+
+    // Remove a OS também do Supabase para não voltar ao sincronizar
+    withSupabase(async (clientSb) => {
+      if (isValidUUID(id)) {
+        await clientSb.from('service_orders').delete().eq('id', id);
+      } else if (existing?.public_tracking_token) {
+        await clientSb.from('service_orders').delete().eq('public_tracking_token', existing.public_tracking_token);
+      } else if (existing?.os_number) {
+        await clientSb.from('service_orders').delete().eq('os_number', existing.os_number);
+      }
+    });
   };
 
   // Faturamento em 1 Clique da OS

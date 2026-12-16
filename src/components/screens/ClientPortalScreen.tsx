@@ -9,7 +9,8 @@ import {
   generateQRCodeDataUrl,
   OS_STATUS_DETAILS,
   decodeOSSharePayload,
-  getTokenFromUrl
+  getTokenFromUrl,
+  extractOSToken
 } from '../../lib/utils';
 import { getSupabaseClient } from '../../lib/supabaseClient';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
@@ -57,11 +58,13 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     mercadoPago,
     generateOSMercadoPagoLink,
     confirmMercadoPagoPayment,
-    importOSFromPublicLink
+    importOSFromPublicLink,
+    supabaseConfig
   } = useAppStore();
 
-  const [tokenInput, setTokenInput] = useState<string>(() => (initialToken || getTokenFromUrl()).trim());
+  const [tokenInput, setTokenInput] = useState<string>(() => extractOSToken(initialToken || getTokenFromUrl()));
   const [fetchingRemote, setFetchingRemote] = useState<boolean>(false);
+  const lastFetchedTokenRef = React.useRef<string>('');
   const [manualToken, setManualToken] = useState<string>('');
   const [pixQrUrl, setPixQrUrl] = useState<string>('');
   const [pixPayloadStr, setPixPayloadStr] = useState<string>('');
@@ -118,12 +121,13 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     setShowPrintModal(true);
   };
 
-  // Busca a OS estritamente pelo hash aleatório informado
-  const currentOS = tokenInput.trim()
+  // Busca a OS pelo token público (fmt_...), número da OS, ID ou link completo colado
+  const normalizedToken = extractOSToken(tokenInput);
+  const currentOS = normalizedToken
     ? serviceOrders.find(
-        o => o.public_tracking_token.toLowerCase() === tokenInput.trim().toLowerCase() ||
-             String(o.os_number) === tokenInput.trim() ||
-             o.id === tokenInput.trim()
+        o => (o.public_tracking_token || '').toLowerCase() === normalizedToken.toLowerCase() ||
+             String(o.os_number) === normalizedToken ||
+             o.id.toLowerCase() === normalizedToken.toLowerCase()
       )
     : (!isPublicAccess ? serviceOrders[0] : null);
 
@@ -132,14 +136,17 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   // Atualiza input se prop mudar
   useEffect(() => {
     if (initialToken) {
-      setTokenInput(initialToken.trim());
+      setTokenInput(extractOSToken(initialToken));
+      lastFetchedTokenRef.current = '';
     }
   }, [initialToken]);
 
   // Efeito de auto-recuperação da OS caso aberta em outro aparelho (celular/navegador sem o localStorage prévio)
   useEffect(() => {
-    const activeToken = (tokenInput || initialToken || getTokenFromUrl()).trim();
-    if (!currentOS && activeToken) {
+    const activeToken = extractOSToken(tokenInput || initialToken || getTokenFromUrl());
+    if (!currentOS && activeToken && lastFetchedTokenRef.current !== activeToken) {
+      lastFetchedTokenRef.current = activeToken;
+
       // 1. Tenta recuperar do payload seguro embutido no link (?d=...)
       const searchParams = new URLSearchParams(window.location.search);
       const hashParams = window.location.hash.includes('?')
@@ -157,34 +164,45 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
       }
 
       // 2. Tenta recuperar do Supabase se o banco de dados estiver acessível
-      try {
+      const fetchRemoteOS = async () => {
         setFetchingRemote(true);
-        const supabase = getSupabaseClient();
-        supabase
-          .from('service_orders')
-          .select(`
-            *,
-            client:clients(*),
-            services:os_services(*),
-            products:os_products(*)
-          `)
-          .or(`public_tracking_token.eq.${activeToken},os_number.eq.${isNaN(Number(activeToken)) ? 0 : Number(activeToken)}`)
-          .maybeSingle()
-          .then(
-            ({ data, error }: any) => {
-              setFetchingRemote(false);
-              if (data && !error) {
-                importOSFromPublicLink(data, data.client);
-                setTokenInput(data.public_tracking_token);
-              }
-            },
-            () => setFetchingRemote(false)
-          );
-      } catch (e) {
-        setFetchingRemote(false);
-      }
+        try {
+          const supabase = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+          const isNumeric = /^\d+$/.test(activeToken);
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeToken);
+
+          let query = supabase
+            .from('service_orders')
+            .select(`
+              *,
+              client:clients(*),
+              services:os_services(*),
+              products:os_products(*)
+            `);
+
+          if (isNumeric) {
+            query = query.eq('os_number', Number(activeToken));
+          } else if (isUuid) {
+            query = query.or(`public_tracking_token.eq.${activeToken},id.eq.${activeToken}`);
+          } else {
+            query = query.ilike('public_tracking_token', activeToken);
+          }
+
+          const { data, error } = await query.maybeSingle();
+          if (data && !error) {
+            importOSFromPublicLink(data, data.client);
+            setTokenInput(data.public_tracking_token || String(data.os_number));
+          }
+        } catch (e) {
+          console.warn('Erro ao buscar OS remota:', e);
+        } finally {
+          setFetchingRemote(false);
+        }
+      };
+
+      fetchRemoteOS();
     }
-  }, [currentOS, tokenInput, initialToken]);
+  }, [currentOS, tokenInput, initialToken, supabaseConfig.url, supabaseConfig.anonKey]);
 
   // Força Tema Claro (Light Mode) no portal público do cliente
   useEffect(() => {
@@ -339,15 +357,11 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   // Caso não encontre a OS pelo hash fornecido
   if (!currentOS) {
     const handleSearchManual = () => {
-      let raw = manualToken.trim();
-      if (!raw) return;
-      if (raw.includes('/os/')) {
-        raw = raw.split('/os/')[1];
-      }
-      const tokenPart = raw.split('?')[0].split('/')[0];
+      const tokenPart = extractOSToken(manualToken);
       if (tokenPart) {
+        lastFetchedTokenRef.current = '';
         setTokenInput(tokenPart);
-        window.location.hash = `#/os/${raw}`;
+        window.location.hash = `#/os/${tokenPart}`;
       }
     };
 

@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS public.warranty_terms (
 CREATE TABLE IF NOT EXISTS public.service_orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     os_number BIGSERIAL UNIQUE, -- Sequencial amigável #0001, #0002...
-    public_tracking_token UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    public_tracking_token TEXT NOT NULL DEFAULT ('fmt_' || replace(gen_random_uuid()::text, '-', '')) UNIQUE,
     client_id UUID NOT NULL REFERENCES public.clients(id) ON DELETE RESTRICT,
     technician_id UUID REFERENCES public.user_profiles(id) ON DELETE SET NULL,
     warranty_term_id UUID REFERENCES public.warranty_terms(id) ON DELETE SET NULL,
