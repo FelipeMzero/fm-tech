@@ -366,11 +366,30 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             nao_liga: false,
           },
         }));
-        setServiceOrders(mappedOrders);
-        localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(mappedOrders));
-      } else if (!osRes.error && Array.isArray(osRes.data) && osRes.data.length === 0 && !localStorage.getItem(STORAGE_KEYS.OS)) {
-        // Banco conectado e vazio: não exibe OS fictícias de demonstração
-        setServiceOrders([]);
+
+        // Envia automaticamente para o Supabase qualquer OS real que esteja apenas no localStorage
+        const remoteTokens = new Set(mappedOrders.map(o => o.public_tracking_token));
+        const localOnlyOrders = serviceOrders.filter(
+          o => o.public_tracking_token && !remoteTokens.has(o.public_tracking_token) && !['os-1001', 'os-1002', 'os-1003'].includes(o.id)
+        );
+        for (const localOs of localOnlyOrders) {
+          await syncOrderToSupabase(client, localOs, true);
+        }
+
+        const mergedAll = localOnlyOrders.length > 0 ? [...localOnlyOrders, ...mappedOrders] : mappedOrders;
+        setServiceOrders(mergedAll);
+        localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(mergedAll));
+      } else if (!osRes.error && Array.isArray(osRes.data) && osRes.data.length === 0) {
+        const localRealOrders = serviceOrders.filter(o => !['os-1001', 'os-1002', 'os-1003'].includes(o.id));
+        if (localRealOrders.length > 0) {
+          for (const localOs of localRealOrders) {
+            await syncOrderToSupabase(client, localOs, true);
+          }
+          setServiceOrders(localRealOrders);
+          localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(localRealOrders));
+        } else {
+          setServiceOrders([]);
+        }
       }
 
       if (!salesRes.error && salesRes.data && salesRes.data.length > 0) {
@@ -902,10 +921,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem(STORAGE_KEYS.WARRANTY, JSON.stringify(updated));
   };
 
-  // Service Orders (OS)
+  // Service Orders (OS) - inicia vazio se não houver cache local (evita exibir OS fictícias em links públicos)
   const [serviceOrders, setServiceOrders] = useState<ServiceOrder[]>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.OS);
-    return saved ? JSON.parse(saved) : initialServiceOrders;
+    return saved ? JSON.parse(saved) : [];
   });
 
   const syncOrderToSupabase = async (clientSb: ReturnType<typeof getSupabaseClient>, osObj: ServiceOrder, syncItems = true) => {
