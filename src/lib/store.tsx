@@ -905,6 +905,103 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return saved ? JSON.parse(saved) : initialServiceOrders;
   });
 
+  const syncOrderToSupabase = async (clientSb: ReturnType<typeof getSupabaseClient>, osObj: ServiceOrder, syncItems = true) => {
+    try {
+      // Garante que o cliente exista no Supabase antes da OS (evita erro de FK)
+      let dbClientId: string | null = isValidUUID(osObj.client_id) ? osObj.client_id : null;
+      const localClient = clients.find(c => c.id === osObj.client_id);
+      if (localClient) {
+        if (!dbClientId) dbClientId = generateUUID();
+        await clientSb.from('clients').upsert({
+          id: dbClientId,
+          person_type: localClient.person_type || 'PF',
+          name: localClient.name,
+          document: localClient.document || '000.000.000-00',
+          phone: localClient.phone,
+          whatsapp: localClient.whatsapp,
+          email: localClient.email,
+          city: localClient.city,
+          state: localClient.state,
+          created_at: localClient.created_at,
+        });
+      }
+
+      if (!dbClientId) return;
+
+      const orderPayload: any = {
+        ...(isValidUUID(osObj.id) ? { id: osObj.id } : {}),
+        os_number: osObj.os_number,
+        public_tracking_token: osObj.public_tracking_token,
+        client_id: dbClientId,
+        warranty_term_id: isValidUUID(osObj.warranty_term_id) ? osObj.warranty_term_id : null,
+        equipment_type: osObj.equipment_type,
+        brand: osObj.brand,
+        model: osObj.model,
+        serial_imei: osObj.serial_imei,
+        unlock_password: osObj.unlock_password,
+        accessories_left: osObj.accessories_left,
+        physical_condition_checklist: osObj.physical_condition_checklist,
+        reported_defect: osObj.reported_defect,
+        technical_report: osObj.technical_report,
+        solution_applied: osObj.solution_applied,
+        internal_observations: osObj.internal_observations,
+        services_total: osObj.services_total,
+        products_total: osObj.products_total,
+        discount_type: osObj.discount_type,
+        discount_value: osObj.discount_value,
+        total_amount: osObj.total_amount,
+        status: osObj.status,
+        invoiced: osObj.invoiced,
+        mp_payment_id: osObj.mp_payment_id,
+        mp_payment_status: osObj.mp_payment_status,
+        mp_payment_url: osObj.mp_payment_url,
+        estimated_delivery_date: osObj.estimated_delivery_date || null,
+        created_at: osObj.created_at,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data: savedRow } = await clientSb
+        .from('service_orders')
+        .upsert(orderPayload, { onConflict: 'public_tracking_token' })
+        .select('id')
+        .maybeSingle();
+
+      const targetOsId = savedRow?.id || (isValidUUID(osObj.id) ? osObj.id : null);
+      if (syncItems && targetOsId) {
+        await clientSb.from('os_services').delete().eq('service_order_id', targetOsId);
+        if (osObj.services && osObj.services.length > 0) {
+          await clientSb.from('os_services').insert(
+            osObj.services.map(s => ({
+              service_order_id: targetOsId,
+              service_id: isValidUUID(s.service_id) ? s.service_id : null,
+              name: s.name,
+              quantity: s.quantity,
+              unit_price: s.unit_price,
+              subtotal: s.subtotal,
+            }))
+          );
+        }
+
+        await clientSb.from('os_products').delete().eq('service_order_id', targetOsId);
+        if (osObj.products && osObj.products.length > 0) {
+          await clientSb.from('os_products').insert(
+            osObj.products.filter(p => isValidUUID(p.product_id)).map(p => ({
+              service_order_id: targetOsId,
+              product_id: p.product_id,
+              name: p.name,
+              quantity: p.quantity,
+              unit_price: p.unit_price,
+              subtotal: p.subtotal,
+              stock_deducted: p.stock_deducted,
+            }))
+          );
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao sincronizar OS no Supabase:', err);
+    }
+  };
+
   const addServiceOrder = (osData: Partial<ServiceOrder>): ServiceOrder => {
     const nextNumber = serviceOrders.length > 0 
       ? Math.max(...serviceOrders.map(o => o.os_number || 0)) + 1 
@@ -981,62 +1078,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(updated));
 
     // Sincroniza criação no Supabase se conectado
-    withSupabase(async (clientSb) => {
-      await clientSb.from('service_orders').upsert({
-        id: newOS.id,
-        os_number: newOS.os_number,
-        public_tracking_token: newOS.public_tracking_token,
-        client_id: isValidUUID(newOS.client_id) ? newOS.client_id : null,
-        warranty_term_id: isValidUUID(newOS.warranty_term_id) ? newOS.warranty_term_id : null,
-        equipment_type: newOS.equipment_type,
-        brand: newOS.brand,
-        model: newOS.model,
-        serial_imei: newOS.serial_imei,
-        unlock_password: newOS.unlock_password,
-        accessories_left: newOS.accessories_left,
-        physical_condition_checklist: newOS.physical_condition_checklist,
-        reported_defect: newOS.reported_defect,
-        technical_report: newOS.technical_report,
-        solution_applied: newOS.solution_applied,
-        internal_observations: newOS.internal_observations,
-        services_total: newOS.services_total,
-        products_total: newOS.products_total,
-        discount_type: newOS.discount_type,
-        discount_value: newOS.discount_value,
-        total_amount: newOS.total_amount,
-        status: newOS.status,
-        invoiced: newOS.invoiced,
-        estimated_delivery_date: newOS.estimated_delivery_date || null,
-        created_at: newOS.created_at,
-      });
-
-      if (newOS.services.length > 0) {
-        await clientSb.from('os_services').insert(
-          newOS.services.map(s => ({
-            service_order_id: newOS.id,
-            service_id: isValidUUID(s.service_id) ? s.service_id : null,
-            name: s.name,
-            quantity: s.quantity,
-            unit_price: s.unit_price,
-            subtotal: s.subtotal,
-          }))
-        );
-      }
-
-      if (newOS.products.length > 0) {
-        await clientSb.from('os_products').insert(
-          newOS.products.map(p => ({
-            service_order_id: newOS.id,
-            product_id: p.product_id,
-            name: p.name,
-            quantity: p.quantity,
-            unit_price: p.unit_price,
-            subtotal: p.subtotal,
-            stock_deducted: p.stock_deducted,
-          }))
-        );
-      }
-    });
+    withSupabase((clientSb) => syncOrderToSupabase(clientSb, newOS, true));
 
     return newOS;
   };
@@ -1108,69 +1150,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setServiceOrders(updated);
     localStorage.setItem(STORAGE_KEYS.OS, JSON.stringify(updated));
 
-    // Sincroniza atualização no Supabase se conectado
-    withSupabase(async (clientSb) => {
-      const mergedOS = { ...existing, ...patch };
-      await clientSb.from('service_orders')
-        .update({
-          client_id: isValidUUID(mergedOS.client_id) ? mergedOS.client_id : undefined,
-          status: mergedOS.status,
-          invoiced: mergedOS.invoiced,
-          equipment_type: mergedOS.equipment_type,
-          brand: mergedOS.brand,
-          model: mergedOS.model,
-          serial_imei: mergedOS.serial_imei,
-          unlock_password: mergedOS.unlock_password,
-          accessories_left: mergedOS.accessories_left,
-          physical_condition_checklist: mergedOS.physical_condition_checklist,
-          reported_defect: mergedOS.reported_defect,
-          technical_report: mergedOS.technical_report,
-          solution_applied: mergedOS.solution_applied,
-          internal_observations: mergedOS.internal_observations,
-          services_total: mergedOS.services_total,
-          products_total: mergedOS.products_total,
-          discount_type: mergedOS.discount_type,
-          discount_value: mergedOS.discount_value,
-          total_amount: mergedOS.total_amount,
-          mp_payment_id: mergedOS.mp_payment_id,
-          mp_payment_status: mergedOS.mp_payment_status,
-          mp_payment_url: mergedOS.mp_payment_url,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', id);
-
-      if (patch.services && isValidUUID(id)) {
-        await clientSb.from('os_services').delete().eq('service_order_id', id);
-        if (patch.services.length > 0) {
-          await clientSb.from('os_services').insert(
-            patch.services.map(s => ({
-              service_order_id: id,
-              service_id: isValidUUID(s.service_id) ? s.service_id : null,
-              name: s.name,
-              quantity: s.quantity,
-              unit_price: s.unit_price,
-              subtotal: s.subtotal,
-            }))
-          );
-        }
-      }
-
-      if (patch.products && isValidUUID(id)) {
-        await clientSb.from('os_products').delete().eq('service_order_id', id);
-        if (patch.products.length > 0) {
-          await clientSb.from('os_products').insert(
-            patch.products.map(p => ({
-              service_order_id: id,
-              product_id: p.product_id,
-              name: p.name,
-              quantity: p.quantity,
-              unit_price: p.unit_price,
-              subtotal: p.subtotal,
-              stock_deducted: p.stock_deducted,
-            }))
-          );
-        }
-      }
+    // Sincroniza atualização/upsert no Supabase se conectado
+    withSupabase((clientSb) => {
+      const mergedOS = { ...existing, ...patch, timeline: newTimeline };
+      return syncOrderToSupabase(clientSb, mergedOS, Boolean(patch.services || patch.products));
     });
   };
 
