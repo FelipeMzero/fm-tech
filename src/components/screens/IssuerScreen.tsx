@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAppStore } from '../../lib/store';
 import { PixKeyType } from '../../lib/types';
 import {
@@ -55,7 +55,33 @@ export const IssuerScreen: React.FC = () => {
 
   // Estados de apoio
   const [isLoadingCep, setIsLoadingCep] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFullName(issuer.full_name || '');
+    setTradeName(issuer.trade_name || '');
+    setCpf(issuer.cpf || '');
+    setRg(issuer.rg || '');
+    setMunicipalReg(issuer.municipal_registration || '');
+    setPhone(issuer.phone || '');
+    setWhatsapp(issuer.whatsapp || '');
+    setEmail(issuer.email || '');
+    setZipCode(issuer.zip_code || '');
+    setStreet(issuer.street || '');
+    setNumber(issuer.number || '');
+    setComplement(issuer.complement || '');
+    setNeighborhood(issuer.neighborhood || '');
+    setCity(issuer.city || '');
+    setState(issuer.state || '');
+    setPixKeyType(issuer.pix_key_type || 'CPF');
+    setPixKey(issuer.pix_key || '');
+    setDefaultWarrantyDays(issuer.default_warranty_days || 90);
+    setOsFooterNotes(issuer.os_footer_notes || '');
+    setLogoUrl(issuer.logo_url || '');
+    setSignatureUrl(issuer.signature_url || '');
+  }, [issuer]);
 
   // Validação matemática do CPF
   const isCpfValid = isValidCPF(cpf);
@@ -105,8 +131,9 @@ export const IssuerScreen: React.FC = () => {
     }
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaveError(null);
     if (!fullName.trim() || !cpf.trim()) {
       alert('Nome Completo e CPF são campos obrigatórios para o emitente.');
       return;
@@ -118,7 +145,8 @@ export const IssuerScreen: React.FC = () => {
       }
     }
 
-    updateIssuer({
+    setIsSaving(true);
+    const res = await updateIssuer({
       full_name: fullName,
       trade_name: tradeName,
       cpf,
@@ -141,6 +169,11 @@ export const IssuerScreen: React.FC = () => {
       logo_url: logoUrl,
       signature_url: signatureUrl
     });
+    setIsSaving(false);
+
+    if (!res.success) {
+      setSaveError(res.error || 'Erro ao salvar no Supabase. Dados salvos apenas localmente.');
+    }
 
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 3000);
@@ -172,6 +205,13 @@ export const IssuerScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {saveError && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{saveError}</span>
+        </div>
+      )}
 
       <form onSubmit={handleSave} className="space-y-6">
         {/* Bloco 1: Identificação do Profissional Autônomo */}
@@ -551,10 +591,11 @@ export const IssuerScreen: React.FC = () => {
         <div className="flex justify-end pt-4">
           <button
             type="submit"
-            className="flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-500/30 transition-all hover:scale-[1.02]"
+            disabled={isSaving}
+            className="flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white shadow-lg shadow-blue-500/30 transition-all hover:scale-[1.02]"
           >
-            <Save className="w-4 h-4" />
-            Salvar Dados do Emitente PF
+            {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {isSaving ? 'Salvando...' : 'Salvar Dados do Emitente PF'}
           </button>
         </div>
       </form>

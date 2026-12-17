@@ -49,7 +49,7 @@ interface SupabaseConfig {
 interface AppStoreContextType {
   // Configurações do Emitente (Pessoa Física / CPF)
   issuer: IssuerSettings;
-  updateIssuer: (data: Partial<IssuerSettings>) => void;
+  updateIssuer: (data: Partial<IssuerSettings>) => Promise<{ success: boolean; error?: string }>;
 
   // Clientes
   clients: Client[];
@@ -652,25 +652,51 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return saved ? JSON.parse(saved) : initialIssuerSettings;
   });
 
-  const updateIssuer = (data: Partial<IssuerSettings>) => {
-    setIssuer(prev => {
-      const updated = { ...prev, ...data, updated_at: new Date().toISOString() };
+  const updateIssuer = async (data: Partial<IssuerSettings>): Promise<{ success: boolean; error?: string }> => {
+    const updated: IssuerSettings = {
+      ...issuer,
+      ...data,
+      zip_code: (data.zip_code ?? issuer.zip_code ?? '').slice(0, 9),
+      state: (data.state ?? issuer.state ?? '').slice(0, 2).toUpperCase(),
+      updated_at: new Date().toISOString(),
+    };
+    setIssuer(updated);
+    try {
       localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(updated));
-      withSupabase(async (client) => {
+    } catch (e) {
+      console.warn('Erro ao salvar emitente no localStorage:', e);
+    }
+
+    try {
+      const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+      if (client) {
         const { id, ...payload } = updated;
         if (isValidUUID(id)) {
-          await client.from('issuer_settings').upsert({ id, ...payload });
+          const { error } = await client.from('issuer_settings').upsert({ id, ...payload });
+          if (error) return { success: false, error: error.message };
         } else {
           const { data: existing } = await client.from('issuer_settings').select('id').limit(1).maybeSingle();
           if (existing?.id) {
-            await client.from('issuer_settings').update(payload).eq('id', existing.id);
+            const { error } = await client.from('issuer_settings').update(payload).eq('id', existing.id);
+            if (error) return { success: false, error: error.message };
+            const withId = { ...updated, id: existing.id };
+            setIssuer(withId);
+            try { localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(withId)); } catch {}
           } else {
-            await client.from('issuer_settings').insert(payload);
+            const { data: inserted, error } = await client.from('issuer_settings').insert(payload).select('id').maybeSingle();
+            if (error) return { success: false, error: error.message };
+            if (inserted?.id) {
+              const withId = { ...updated, id: inserted.id };
+              setIssuer(withId);
+              try { localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(withId)); } catch {}
+            }
           }
         }
-      });
-      return updated;
-    });
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Erro ao sincronizar emitente com o Supabase.' };
+    }
   };
 
   // Clients
