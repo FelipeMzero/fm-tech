@@ -27,7 +27,16 @@ import { getTokenFromUrl, buildPublicOSUrl } from './lib/utils';
 
 export const App: React.FC = () => {
   const { serviceOrders, clients, setupCompleted, setSetupCompleted, isAuthenticated, isInitializing } = useAppStore();
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const saved = localStorage.getItem('fmtech_active_tab');
+    return saved && saved !== 'setup' ? saved : 'dashboard';
+  });
+
+  React.useEffect(() => {
+    if (activeTab && activeTab !== 'setup') {
+      localStorage.setItem('fmtech_active_tab', activeTab);
+    }
+  }, [activeTab]);
   const [isOpeningSetup, setIsOpeningSetup] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isNewOSModalOpen, setIsNewOSModalOpen] = useState<boolean>(false);
