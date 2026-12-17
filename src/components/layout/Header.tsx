@@ -30,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   setSearchTerm,
   onToggleMobileMenu
 }) => {
-  const { darkMode, toggleDarkMode, issuer, supabaseConfig, logout, isSyncing, lastSyncAt, syncFromSupabase } = useAppStore();
+  const { darkMode, toggleDarkMode, issuer, supabaseConfig, logout, isSyncing, lastSyncAt, syncError, supabaseSessionActive, syncFromSupabase } = useAppStore();
 
   const lastSyncLabel = lastSyncAt
     ? new Date(lastSyncAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -97,12 +97,24 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           onClick={() => syncFromSupabase()}
           disabled={isSyncing}
-          title={lastSyncLabel ? `Última sincronização às ${lastSyncLabel} — clique para sincronizar agora` : 'Sincronizar dados com o Supabase'}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 dark:border-blue-800/80 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 transition-colors disabled:opacity-60"
+          title={
+            syncError
+              ? syncError
+              : lastSyncLabel
+                ? `Última sincronização às ${lastSyncLabel} — clique para sincronizar agora`
+                : 'Sincronizar dados com o Supabase'
+          }
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 ${
+            syncError || !supabaseSessionActive
+              ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100'
+              : 'border-blue-200 dark:border-blue-800/80 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300'
+          }`}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span className="hidden lg:inline">{isSyncing ? 'Sincronizando...' : 'Sincronizar'}</span>
-          {lastSyncLabel && !isSyncing && (
+          <span className="hidden lg:inline">
+            {isSyncing ? 'Sincronizando...' : (!supabaseSessionActive ? 'Sessão Local' : 'Sincronizar')}
+          </span>
+          {lastSyncLabel && !isSyncing && supabaseSessionActive && (
             <span className="hidden xl:inline text-[10px] opacity-75 font-mono">({lastSyncLabel})</span>
           )}
         </button>

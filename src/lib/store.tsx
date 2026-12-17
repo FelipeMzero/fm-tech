@@ -119,6 +119,8 @@ interface AppStoreContextType {
   isInitializing: boolean;
   isSyncing: boolean;
   lastSyncAt: string | null;
+  syncError: string | null;
+  supabaseSessionActive: boolean;
   syncFromSupabase: () => Promise<void>;
 
   // Autenticação & Sessão (FM Tech)
@@ -229,6 +231,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isInitializing, setIsInitializing] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [supabaseSessionActive, setSupabaseSessionActive] = useState<boolean>(false);
 
   const setSetupCompleted = (val: boolean) => {
     setSetupCompletedState(val);
@@ -261,7 +265,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (!client) return;
 
     setIsSyncing(true);
+    setSyncError(null);
     try {
+      const { data: sess } = await client.auth.getSession();
+      const hasSession = Boolean(sess?.session?.user);
+      setSupabaseSessionActive(hasSession);
+      if (!hasSession) {
+        setSyncError('Sessão Supabase Auth inativa (login local). Saia e entre com seu e-mail/senha do Supabase para gravar no banco.');
+      }
       const [
         issuerRes,
         clientsRes,
@@ -485,6 +496,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // Restaura sessão ativa do Supabase Auth se houver
         const { data: sessionData } = await client.auth.getSession();
         if (active && sessionData?.session?.user) {
+          setSupabaseSessionActive(true);
           const authUser = sessionData.session.user;
           const loggedUser: UserProfile = {
             id: authUser.id,
@@ -495,6 +507,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             created_at: authUser.created_at || new Date().toISOString(),
           };
           setCurrentUser(loggedUser);
+          setSupabaseSessionActive(true);
+          setSyncError(null);
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
           await syncFromSupabase(client);
         }
@@ -572,6 +586,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             created_at: data.user.created_at || new Date().toISOString(),
           };
           setCurrentUser(loggedUser);
+          setSupabaseSessionActive(true);
+          setSyncError(null);
           localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
           await syncFromSupabase(client);
           addAuditLog('Autenticação', 'LOGIN', `Login com sucesso via Supabase Auth: ${cleanEmail}`, loggedUser.name);
@@ -1037,7 +1053,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const localClient = clients.find(c => c.id === osObj.client_id);
       if (localClient) {
         if (!dbClientId) dbClientId = generateUUID();
-        await clientSb.from('clients').upsert({
+        const { error: clientErr } = await clientSb.from('clients').upsert({
           id: dbClientId,
           person_type: localClient.person_type || 'PF',
           name: localClient.name,
@@ -1049,9 +1065,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           state: localClient.state,
           created_at: localClient.created_at,
         });
+        if (clientErr) {
+          setSyncError(`Erro ao salvar cliente no Supabase: ${clientErr.message}`);
+          return;
+        }
       }
 
-      if (!dbClientId) return;
+      if (!dbClientId) {
+        setSyncError('OS sem cliente vinculado: selecione um cliente antes de salvar para sincronizar no Supabase.');
+        return;
+      }
 
       const orderPayload: any = {
         ...(isValidUUID(osObj.id) ? { id: osObj.id } : {}),
@@ -1087,11 +1110,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updated_at: new Date().toISOString(),
       };
 
-      const { data: savedRow } = await clientSb
+      const { data: savedRow, error: osErr } = await clientSb
         .from('service_orders')
         .upsert(orderPayload, { onConflict: 'public_tracking_token' })
         .select('id')
         .maybeSingle();
+
+      if (osErr) {
+        setSyncError(`Erro ao salvar OS #${osObj.os_number} no Supabase: ${osErr.message}`);
+        return;
+      }
 
       const targetOsId = savedRow?.id || (isValidUUID(osObj.id) ? osObj.id : null);
       if (syncItems && targetOsId) {
@@ -1750,6 +1778,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isInitializing,
         isSyncing,
         lastSyncAt,
+        syncError,
+        supabaseSessionActive,
         syncFromSupabase,
         isAuthenticated,
         currentUser,
