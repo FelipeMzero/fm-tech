@@ -12,6 +12,7 @@ import {
   OSAttachment 
 } from '../../lib/types';
 import { useAppStore } from '../../lib/store';
+import { uploadImageToSupabaseStorage } from '../../lib/supabaseClient';
 import { 
   formatCurrency, 
   fetchAddressByCep, 
@@ -64,7 +65,8 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
     addServiceOrder, 
     updateServiceOrder, 
     issuer,
-    users 
+    users,
+    supabaseConfig
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<'geral' | 'laudos' | 'servicos' | 'produtos' | 'licencas' | 'anexos' | 'totais'>('geral');
@@ -140,6 +142,27 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
   const [attachments, setAttachments] = useState<OSAttachment[]>(osToEdit?.attachments || []);
   const [newPhotoUrl, setNewPhotoUrl] = useState<string>('');
   const [newPhotoCaption, setNewPhotoCaption] = useState<string>('');
+  const [uploadingPhoto, setUploadingPhoto] = useState<boolean>(false);
+
+  const handleUploadPhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const { publicUrl } = await uploadImageToSupabaseStorage(
+        file,
+        'os-photos',
+        supabaseConfig.url,
+        supabaseConfig.anonKey
+      );
+      setNewPhotoUrl(publicUrl);
+      if (!newPhotoCaption) {
+        setNewPhotoCaption(file.name.replace(/\.[^.]+$/, ''));
+      }
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   // Modal para cadastrar cliente na hora (Rápido)
   const [showNewClientModal, setShowNewClientModal] = useState<boolean>(false);
@@ -1410,6 +1433,20 @@ export const OSFormModal: React.FC<OSFormModalProps> = ({ osToEdit, onClose, onS
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
                   Adicionar Evidência Fotográfica (Supabase Storage / Web URL)
                 </span>
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer hover:bg-blue-100 transition">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{uploadingPhoto ? 'Enviando foto...' : 'Enviar arquivo de foto'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingPhoto}
+                      onChange={handleUploadPhotoFile}
+                      className="hidden"
+                    />
+                  </label>
+                  <span className="text-[11px] text-slate-400">ou cole uma URL abaixo:</span>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="url"

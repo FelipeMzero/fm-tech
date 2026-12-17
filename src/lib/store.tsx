@@ -117,6 +117,8 @@ interface AppStoreContextType {
   setupCompleted: boolean;
   setSetupCompleted: (val: boolean) => void;
   isInitializing: boolean;
+  isSyncing: boolean;
+  lastSyncAt: string | null;
   syncFromSupabase: () => Promise<void>;
 
   // Autenticação & Sessão (FM Tech)
@@ -225,6 +227,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const [isInitializing, setIsInitializing] = useState<boolean>(true);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
 
   const setSetupCompleted = (val: boolean) => {
     setSetupCompletedState(val);
@@ -256,6 +260,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const client = customClient || getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
     if (!client) return;
 
+    setIsSyncing(true);
     try {
       const [
         issuerRes,
@@ -263,6 +268,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         productsRes,
         servicesRes,
         warrantyRes,
+        licensesRes,
         osRes,
         osServicesRes,
         osProductsRes,
@@ -278,6 +284,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         client.from('products').select('*').order('created_at', { ascending: false }),
         client.from('services').select('*').order('created_at', { ascending: false }),
         client.from('warranty_terms').select('*').order('created_at', { ascending: false }),
+        client.from('digital_licenses').select('*').order('created_at', { ascending: false }),
         client.from('service_orders').select('*').order('created_at', { ascending: false }),
         client.from('os_services').select('*'),
         client.from('os_products').select('*'),
@@ -320,6 +327,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!warrantyRes.error && warrantyRes.data && warrantyRes.data.length > 0) {
         setWarrantyTerms(warrantyRes.data as WarrantyTerm[]);
         localStorage.setItem(STORAGE_KEYS.WARRANTY, JSON.stringify(warrantyRes.data));
+      }
+
+      if (!licensesRes.error && licensesRes.data && licensesRes.data.length > 0) {
+        setLicenses(licensesRes.data as DigitalLicense[]);
+        localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(licensesRes.data));
       }
 
       if (!osRes.error && osRes.data && osRes.data.length > 0) {
@@ -434,8 +446,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setAuditLogs(mappedLogs);
         localStorage.setItem(STORAGE_KEYS.AUDIT, JSON.stringify(mappedLogs));
       }
+      setLastSyncAt(new Date().toISOString());
     } catch (err) {
       console.warn('Erro ao carregar dados do Supabase:', err);
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -503,6 +518,36 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 5 * 60 * 1000);
     return () => clearInterval(interval);
   }, [supabaseConfig.url, supabaseConfig.anonKey]);
+
+  // Supabase Realtime: atualiza OS automaticamente quando cliente aprovar ou pagar em outro dispositivo
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let channel: any = null;
+    try {
+      const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+      channel = client
+        .channel('fmtech-os-realtime')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'service_orders' },
+          () => {
+            syncFromSupabase(client);
+          }
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn('Realtime subscription:', err);
+    }
+
+    return () => {
+      if (channel) {
+        try {
+          const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+          client.removeChannel(channel);
+        } catch {}
+      }
+    };
+  }, [isAuthenticated, supabaseConfig.url, supabaseConfig.anonKey]);
 
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
@@ -823,12 +868,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addLicense = (lic: Omit<DigitalLicense, 'id' | 'created_at'>): DigitalLicense => {
     const newLic: DigitalLicense = {
       ...lic,
-      id: 'lic-' + Date.now(),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
     };
     const updated = [newLic, ...licenses];
     setLicenses(updated);
     localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(updated));
+    withSupabase((client) => client.from('digital_licenses').upsert({
+      ...newLic,
+      service_order_id: isValidUUID(newLic.service_order_id) ? newLic.service_order_id : null,
+      client_id: isValidUUID(newLic.client_id) ? newLic.client_id : null,
+    }));
     return newLic;
   };
 
@@ -836,15 +886,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const updated = licenses.map(l => l.id === id ? { ...l, ...patch } : l);
     setLicenses(updated);
     localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('digital_licenses').update(patch).eq('id', id));
+    }
   };
 
   const deleteLicense = (id: string) => {
     const updated = licenses.filter(l => l.id !== id);
     setLicenses(updated);
     localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(updated));
+    if (isValidUUID(id)) {
+      withSupabase((client) => client.from('digital_licenses').delete().eq('id', id));
+    }
   };
 
   const assignLicenseToOS = (licenseId: string, osId: string, osNumber: number, clientId?: string, clientName?: string) => {
+    const assignedAt = new Date().toISOString();
     setLicenses(prev => {
       const updated = prev.map(l => {
         if (l.id === licenseId) {
@@ -855,7 +912,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             os_number: osNumber,
             client_id: clientId,
             client_name: clientName,
-            assigned_at: new Date().toISOString(),
+            assigned_at: assignedAt,
           };
         }
         return l;
@@ -863,6 +920,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(updated));
       return updated;
     });
+    if (isValidUUID(licenseId)) {
+      withSupabase((client) => client.from('digital_licenses').update({
+        status: 'em_uso',
+        service_order_id: isValidUUID(osId) ? osId : null,
+        os_number: osNumber,
+        client_id: isValidUUID(clientId) ? clientId : null,
+        client_name: clientName || null,
+        assigned_at: assignedAt,
+      }).eq('id', licenseId));
+    }
   };
 
   const releaseLicenseFromOS = (licenseId: string) => {
@@ -884,6 +951,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.setItem(STORAGE_KEYS.LICENSES, JSON.stringify(updated));
       return updated;
     });
+    if (isValidUUID(licenseId)) {
+      withSupabase((client) => client.from('digital_licenses').update({
+        status: 'disponivel',
+        service_order_id: null,
+        os_number: null,
+        client_id: null,
+        client_name: null,
+        assigned_at: null,
+      }).eq('id', licenseId));
+    }
   };
 
   // Services
@@ -1000,6 +1077,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         total_amount: osObj.total_amount,
         status: osObj.status,
         invoiced: osObj.invoiced,
+        licenses: osObj.licenses || [],
+        nfse_number: osObj.nfse_number || null,
         mp_payment_id: osObj.mp_payment_id,
         mp_payment_status: osObj.mp_payment_status,
         mp_payment_url: osObj.mp_payment_url,
@@ -1669,6 +1748,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setupCompleted,
         setSetupCompleted,
         isInitializing,
+        isSyncing,
+        lastSyncAt,
         syncFromSupabase,
         isAuthenticated,
         currentUser,

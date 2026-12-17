@@ -216,6 +216,11 @@ CREATE TABLE IF NOT EXISTS public.service_orders (
     discount_value NUMERIC(12,2) DEFAULT 0.00,
     total_amount NUMERIC(12,2) DEFAULT 0.00,
     invoiced BOOLEAN DEFAULT false,
+    licenses JSONB DEFAULT '[]'::jsonb,
+    nfse_number TEXT,
+    mp_payment_id TEXT,
+    mp_payment_status TEXT,
+    mp_payment_url TEXT,
     
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -347,6 +352,28 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
     record_id TEXT,
     details JSONB,
     ip_address TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ============================================================================
+-- 13. TABELA: digital_licenses (Licenças Digitais & Chaves)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.digital_licenses (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'sistema_operacional',
+    license_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'disponivel',
+    cost_price NUMERIC(12,2) DEFAULT 0.00,
+    sale_price NUMERIC(12,2) DEFAULT 0.00,
+    supplier TEXT,
+    duration TEXT,
+    notes TEXT,
+    service_order_id UUID REFERENCES public.service_orders(id) ON DELETE SET NULL,
+    os_number BIGINT,
+    client_id UUID REFERENCES public.clients(id) ON DELETE SET NULL,
+    client_name TEXT,
+    assigned_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -530,6 +557,7 @@ ALTER TABLE public.sales ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sale_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.financial_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.digital_licenses ENABLE ROW LEVEL SECURITY;
 
 -- Políticas para usuários autenticados (Acesso completo para operadores)
 CREATE POLICY "Acesso total autenticados em issuer_settings" ON public.issuer_settings FOR ALL TO authenticated USING (true) WITH CHECK (true);
@@ -549,6 +577,7 @@ CREATE POLICY "Acesso total autenticados em sales" ON public.sales FOR ALL TO au
 CREATE POLICY "Acesso total autenticados em sale_items" ON public.sale_items FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso total autenticados em financial_transactions" ON public.financial_transactions FOR ALL TO authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Acesso total autenticados em audit_logs" ON public.audit_logs FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Acesso total autenticados em digital_licenses" ON public.digital_licenses FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
 -- Política Pública para Consulta de OS no Portal do Cliente (Sem Login)
 -- Permite que o cliente consulte apenas sua OS via Token UUID

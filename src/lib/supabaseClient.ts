@@ -33,3 +33,66 @@ export function getSupabaseClient(url?: string, anonKey?: string): SupabaseClien
 
   return clientInstance;
 }
+
+/**
+ * Redimensiona/comprime imagem no navegador caso precise de fallback em DataURL
+ */
+function compressImageToDataUrl(file: File, maxDim = 900): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo de imagem'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(reader.result as string);
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(mime, 0.82));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Faz upload de imagem para o Supabase Storage (bucket 'fmtech-assets')
+ * com fallback automático para DataURL comprimido se o bucket não existir.
+ */
+export async function uploadImageToSupabaseStorage(
+  file: File,
+  folder: 'logos' | 'signatures' | 'os-photos',
+  url?: string,
+  anonKey?: string
+): Promise<{ publicUrl: string; fromStorage: boolean }> {
+  const client = getSupabaseClient(url, anonKey);
+  const ext = (file.name.split('.').pop() || 'png').replace(/[^a-zA-Z0-9]/g, '');
+  const filePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+  try {
+    const { error } = await client.storage
+      .from('fmtech-assets')
+      .upload(filePath, file, { upsert: true, contentType: file.type });
+
+    if (!error) {
+      const { data } = client.storage.from('fmtech-assets').getPublicUrl(filePath);
+      if (data?.publicUrl) {
+        return { publicUrl: data.publicUrl, fromStorage: true };
+      }
+    }
+  } catch (err) {
+    console.warn('Fallback para imagem comprimida local:', err);
+  }
+
+  const compressed = await compressImageToDataUrl(file);
+  return { publicUrl: compressed, fromStorage: false };
+}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAppStore } from '../../lib/store';
+import { uploadImageToSupabaseStorage } from '../../lib/supabaseClient';
 import { PixKeyType } from '../../lib/types';
 import {
   formatCPF,
@@ -23,7 +24,7 @@ import {
 } from 'lucide-react';
 
 export const IssuerScreen: React.FC = () => {
-  const { issuer, updateIssuer } = useAppStore();
+  const { issuer, updateIssuer, supabaseConfig } = useAppStore();
 
   const [fullName, setFullName] = useState(issuer.full_name);
   const [tradeName, setTradeName] = useState(issuer.trade_name || '');
@@ -116,18 +117,28 @@ export const IssuerScreen: React.FC = () => {
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'logo' | 'signature') => {
+  const [uploadingTarget, setUploadingTarget] = useState<'logo' | 'signature' | null>(null);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, target: 'logo' | 'signature') => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (target === 'logo') {
-          setLogoUrl(reader.result as string);
-        } else {
-          setSignatureUrl(reader.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    setUploadingTarget(target);
+    try {
+      const { publicUrl } = await uploadImageToSupabaseStorage(
+        file,
+        target === 'logo' ? 'logos' : 'signatures',
+        supabaseConfig.url,
+        supabaseConfig.anonKey
+      );
+      if (target === 'logo') {
+        setLogoUrl(publicUrl);
+      } else {
+        setSignatureUrl(publicUrl);
+      }
+    } catch (err) {
+      console.warn('Erro no upload da imagem:', err);
+    } finally {
+      setUploadingTarget(null);
     }
   };
 

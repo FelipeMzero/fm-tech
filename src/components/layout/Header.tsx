@@ -10,7 +10,8 @@ import {
   ShieldAlert,
   Search,
   LogOut,
-  Menu
+  Menu,
+  RefreshCw
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -29,7 +30,11 @@ export const Header: React.FC<HeaderProps> = ({
   setSearchTerm,
   onToggleMobileMenu
 }) => {
-  const { darkMode, toggleDarkMode, issuer, supabaseConfig, logout } = useAppStore();
+  const { darkMode, toggleDarkMode, issuer, supabaseConfig, logout, isSyncing, lastSyncAt, syncFromSupabase } = useAppStore();
+
+  const lastSyncLabel = lastSyncAt
+    ? new Date(lastSyncAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-3 sm:px-4 py-2.5 transition-colors no-print">
@@ -86,6 +91,20 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <PlusCircle className="w-4 h-4" />
           <span>Nova OS</span>
+        </button>
+
+        {/* Botão Sincronizar Agora + Status Supabase */}
+        <button
+          onClick={() => syncFromSupabase()}
+          disabled={isSyncing}
+          title={lastSyncLabel ? `Última sincronização às ${lastSyncLabel} — clique para sincronizar agora` : 'Sincronizar dados com o Supabase'}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-blue-200 dark:border-blue-800/80 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 transition-colors disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+          <span className="hidden lg:inline">{isSyncing ? 'Sincronizando...' : 'Sincronizar'}</span>
+          {lastSyncLabel && !isSyncing && (
+            <span className="hidden xl:inline text-[10px] opacity-75 font-mono">({lastSyncLabel})</span>
+          )}
         </button>
 
         {/* Status Supabase Indicator */}

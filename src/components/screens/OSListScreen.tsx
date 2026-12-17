@@ -13,6 +13,7 @@ import {
 import { OSFormModal } from '../os/OSFormModal';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
 import { OSPrintThermalModal } from '../os/OSPrintThermalModal';
+import { ISSNetModal } from '../os/ISSNetModal';
 import { 
   Wrench, 
   PlusCircle, 
@@ -29,7 +30,8 @@ import {
   CreditCard,
   Copy,
   Check,
-  Send
+  Send,
+  FileText
 } from 'lucide-react';
 
 interface OSListScreenProps {
@@ -60,6 +62,7 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
   const [isNewOSOpen, setIsNewOSOpen] = useState<boolean>(false);
   const [printA4OS, setPrintA4OS] = useState<ServiceOrder | null>(null);
   const [printThermalOS, setPrintThermalOS] = useState<ServiceOrder | null>(null);
+  const [issnetOS, setIssnetOS] = useState<ServiceOrder | null>(null);
 
   // Modal de Faturamento em 1 Clique
   const [invoicingOS, setInvoicingOS] = useState<ServiceOrder | null>(null);
@@ -461,10 +464,19 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
 
                     <button
                       onClick={() => setPrintThermalOS(os)}
-                      className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
                     >
                       <Receipt className="w-3.5 h-3.5 text-amber-500" />
                       <span>Térmica</span>
+                    </button>
+
+                    <button
+                      onClick={() => setIssnetOS(os)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-xs font-semibold"
+                      title="Assistente para emitir NFS-e no ISSNet Oriximiná"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{os.nfse_number ? `NFS-e ${os.nfse_number}` : 'NFS-e'}</span>
                     </button>
                   </div>
 
@@ -516,6 +528,15 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
         <OSPrintA4Modal
           os={printA4OS}
           onClose={() => setPrintA4OS(null)}
+        />
+      )}
+
+      {/* MODAL ASSISTENTE NFS-E ISSNET */}
+      {issnetOS && (
+        <ISSNetModal
+          os={issnetOS}
+          client={clients.find(c => c.id === issnetOS.client_id)}
+          onClose={() => setIssnetOS(null)}
         />
       )}
 

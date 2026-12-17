@@ -247,11 +247,12 @@ export interface ServiceOrder {
   total_amount: number;
   invoiced: boolean;
   
-  // Mercado Pago Checkout Pro
+  // Mercado Pago Checkout Pro & NFS-e
   mp_preference_id?: string;
   mp_payment_url?: string;
   mp_payment_id?: string;
   mp_payment_status?: 'pending' | 'approved' | 'rejected' | 'in_process';
+  nfse_number?: string;
 
   // Relações em memória / aninhadas
   services: OSServiceItem[];
