@@ -37,7 +37,8 @@ import { generateSecureOSHash } from './utils';
 import { 
   getSupabaseClient, 
   DEFAULT_SUPABASE_URL, 
-  DEFAULT_SUPABASE_KEY 
+  DEFAULT_SUPABASE_KEY,
+  clearLegacyLocalAuthStorage
 } from './supabaseClient';
 
 interface SupabaseConfig {
@@ -126,8 +127,11 @@ interface AppStoreContextType {
   // Autenticação & Sessão (FM Tech)
   isAuthenticated: boolean;
   currentUser: UserProfile | null;
+  sessionNotice: string | null;
+  clearSessionNotice: () => void;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
   saveSetupToSupabase: (adminData: { name: string; email: string; password: string }) => Promise<{ success: boolean; error?: string }>;
 
   // Dark Mode & Supabase
@@ -239,11 +243,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     localStorage.setItem(STORAGE_KEYS.SETUP_COMPLETED, JSON.stringify(val));
   };
 
-  // Autenticação & Sessão (FM Tech)
+  // Autenticação & Sessão (FM Tech) — armazenada apenas em sessionStorage (encerra ao fechar)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-    return saved ? JSON.parse(saved) : null;
+    clearLegacyLocalAuthStorage();
+    try {
+      const saved = sessionStorage.getItem(STORAGE_KEYS.AUTH_USER);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const clearSessionNotice = () => setSessionNotice(null);
 
   const isAuthenticated = currentUser !== null;
 
@@ -465,13 +476,101 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
-  // Inicialização: verifica dados do emitente e sessão ativa no Supabase
+  const mapRoleName = (rawRole?: string): 'admin' | 'tecnico' | 'atendente' => {
+    const normalized = (rawRole || '').toLowerCase();
+    if (normalized.includes('tecnico') || normalized.includes('técnico')) return 'tecnico';
+    if (normalized.includes('atendente') || normalized.includes('caixa')) return 'atendente';
+    return 'admin';
+  };
+
+  const resolveDatabaseUserProfile = async (
+    client: ReturnType<typeof getSupabaseClient>,
+    authUser: any
+  ): Promise<{ user?: UserProfile; blocked: boolean; error?: string }> => {
+    let profile: any = null;
+    try {
+      const { data: joinedProfile, error: joinErr } = await client
+        .from('user_profiles')
+        .select('id, name, cpf, phone, active, created_at, role_id, roles(name)')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (!joinErr && joinedProfile) {
+        profile = joinedProfile;
+      } else {
+        const { data: plainProfile } = await client
+          .from('user_profiles')
+          .select('*')
+          .eq('id', authUser.id)
+          .maybeSingle();
+        profile = plainProfile;
+      }
+    } catch (err) {
+      console.warn('Erro ao consultar user_profiles:', err);
+    }
+
+    if (profile && profile.active === false) {
+      return {
+        blocked: true,
+        error: 'Este usuário está desativado no banco de dados. Contate o administrador.',
+      };
+    }
+
+    const fallbackName =
+      authUser.user_metadata?.name ||
+      authUser.email?.split('@')[0] ||
+      'Administrador';
+
+    if (!profile) {
+      try {
+        await client.from('user_profiles').upsert({
+          id: authUser.id,
+          name: fallbackName,
+          active: true,
+        });
+      } catch (err) {
+        console.warn('Aviso ao vincular user_profiles:', err);
+      }
+    }
+
+    const roleFromDb = Array.isArray(profile?.roles)
+      ? profile.roles[0]?.name
+      : profile?.roles?.name;
+
+    const user: UserProfile = {
+      id: authUser.id,
+      name: profile?.name || fallbackName,
+      email: authUser.email || '',
+      phone: profile?.phone || undefined,
+      role: mapRoleName(roleFromDb || profile?.role || authUser.user_metadata?.role),
+      active: profile?.active ?? true,
+      created_at: profile?.created_at || authUser.created_at || new Date().toISOString(),
+    };
+
+    return { user, blocked: false };
+  };
+
+  // Inicialização: verifica dados do emitente e sessão ativa (somente na aba/janela atual)
   useEffect(() => {
     let active = true;
+    let authSubscription: { unsubscribe: () => void } | null = null;
+
     const bootstrapSupabase = async () => {
       try {
+        clearLegacyLocalAuthStorage();
         const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
         if (!client) return;
+
+        // Ouve mudanças de estado da sessão (logout, expiração de token, etc.)
+        const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+          if (!active) return;
+          if (event === 'SIGNED_OUT' || !session?.user) {
+            setCurrentUser(null);
+            setSupabaseSessionActive(false);
+            sessionStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+          }
+        });
+        authSubscription = listener.subscription;
 
         // Busca issuer_settings público para exibir dados reais já na tela de Login
         const { data: issuerRow } = await client
@@ -493,24 +592,29 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setSetupCompleted(true);
         }
 
-        // Restaura sessão ativa do Supabase Auth se houver
+        // Restaura sessão ativa apenas se existir no sessionStorage da aba atual
         const { data: sessionData } = await client.auth.getSession();
         if (active && sessionData?.session?.user) {
-          setSupabaseSessionActive(true);
-          const authUser = sessionData.session.user;
-          const loggedUser: UserProfile = {
-            id: authUser.id,
-            name: authUser.user_metadata?.name || authUser.email?.split('@')[0] || 'Administrador',
-            email: authUser.email || '',
-            role: authUser.user_metadata?.role || 'admin',
-            active: true,
-            created_at: authUser.created_at || new Date().toISOString(),
-          };
-          setCurrentUser(loggedUser);
-          setSupabaseSessionActive(true);
-          setSyncError(null);
-          localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
-          await syncFromSupabase(client);
+          const resolved = await resolveDatabaseUserProfile(client, sessionData.session.user);
+          if (!active) return;
+
+          if ('blocked' in resolved && resolved.blocked) {
+            await client.auth.signOut();
+            setCurrentUser(null);
+            setSupabaseSessionActive(false);
+            sessionStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+            setSessionNotice(resolved.error);
+          } else if ('user' in resolved) {
+            setCurrentUser(resolved.user);
+            setSupabaseSessionActive(true);
+            setSyncError(null);
+            sessionStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(resolved.user));
+            await syncFromSupabase(client);
+          }
+        } else if (active) {
+          setCurrentUser(null);
+          setSupabaseSessionActive(false);
+          sessionStorage.removeItem(STORAGE_KEYS.AUTH_USER);
         }
       } catch (err) {
         console.warn('Bootstrap Supabase:', err);
@@ -522,8 +626,33 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     bootstrapSupabase();
     return () => {
       active = false;
+      authSubscription?.unsubscribe();
     };
   }, [supabaseConfig.url, supabaseConfig.anonKey]);
+
+  // Logout automático por inatividade (30 minutos sem interação)
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const resetTimer = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(async () => {
+        setSessionNotice('Sessão encerrada automaticamente por inatividade (30 minutos).');
+        await logout();
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
+    events.forEach((evt) => window.addEventListener(evt, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      clearTimeout(timeoutId);
+      events.forEach((evt) => window.removeEventListener(evt, resetTimer));
+    };
+  }, [isAuthenticated]);
 
   // Keep-alive periódico enquanto o sistema estiver aberto (a cada 5 minutos)
   useEffect(() => {
@@ -563,78 +692,89 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [isAuthenticated, supabaseConfig.url, supabaseConfig.anonKey]);
 
+  const translateAuthError = (message?: string): string => {
+    const msg = (message || '').toLowerCase();
+    if (msg.includes('invalid login credentials')) {
+      return 'E-mail ou senha incorretos no banco de dados.';
+    }
+    if (msg.includes('email not confirmed')) {
+      return 'E-mail ainda não confirmado no Supabase Auth. Confirme o usuário no painel do Supabase.';
+    }
+    if (msg.includes('too many requests')) {
+      return 'Muitas tentativas de login. Aguarde alguns instantes e tente novamente.';
+    }
+    if (msg.includes('network') || msg.includes('fetch')) {
+      return 'Falha de conexão com o banco Supabase. Verifique sua internet ou configuração.';
+    }
+    return message || 'Não foi possível autenticar com o banco de dados.';
+  };
+
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanPass = pass.trim();
 
-    // 1. Tentar login direto via Supabase Auth
+    if (!cleanEmail || !cleanPass) {
+      return { success: false, error: 'Informe o e-mail e a senha vinculados ao banco de dados.' };
+    }
+
     try {
       const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-      if (client) {
-        const { data, error } = await client.auth.signInWithPassword({
-          email: cleanEmail,
-          password: cleanPass,
-        });
-
-        if (!error && data?.user) {
-          const loggedUser: UserProfile = {
-            id: data.user.id,
-            name: data.user.user_metadata?.name || data.user.email?.split('@')[0] || 'Administrador',
-            email: data.user.email || cleanEmail,
-            role: 'admin',
-            active: true,
-            created_at: data.user.created_at || new Date().toISOString(),
-          };
-          setCurrentUser(loggedUser);
-          setSupabaseSessionActive(true);
-          setSyncError(null);
-          localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
-          await syncFromSupabase(client);
-          addAuditLog('Autenticação', 'LOGIN', `Login com sucesso via Supabase Auth: ${cleanEmail}`, loggedUser.name);
-          return { success: true };
-        }
+      if (!client) {
+        return { success: false, error: 'Cliente Supabase não configurado. Acesse Setup para configurar.' };
       }
+
+      const { data, error } = await client.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPass,
+      });
+
+      if (error || !data?.user) {
+        return { success: false, error: translateAuthError(error?.message) };
+      }
+
+      const resolved = await resolveDatabaseUserProfile(client, data.user);
+      if (resolved.blocked || !resolved.user) {
+        await client.auth.signOut();
+        return { success: false, error: resolved.error || 'Usuário não autorizado no banco de dados.' };
+      }
+
+      const loggedUser = resolved.user;
+      setSessionNotice(null);
+      setCurrentUser(loggedUser);
+      setSupabaseSessionActive(true);
+      setSyncError(null);
+      sessionStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
+      await syncFromSupabase(client);
+      addAuditLog('Autenticação', 'LOGIN', `Login validado no banco Supabase: ${cleanEmail}`, loggedUser.name);
+      return { success: true };
     } catch (err: any) {
       console.warn('Supabase Auth login attempt:', err);
+      return { success: false, error: translateAuthError(err?.message) };
     }
+  };
 
-    // 2. Validação com as credenciais salvas no Setup ou usuário admin
-    const savedCredsRaw = localStorage.getItem(STORAGE_KEYS.ADMIN_CREDS);
-    let savedCreds: { email?: string; password?: string; name?: string } | null = null;
-    if (savedCredsRaw) {
-      try {
-        savedCreds = JSON.parse(savedCredsRaw);
-      } catch {}
+  const requestPasswordReset = async (email: string): Promise<{ success: boolean; error?: string }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, error: 'Informe o e-mail cadastrado para recuperar a senha.' };
     }
-
-    if (savedCreds && savedCreds.email?.toLowerCase() === cleanEmail && savedCreds.password === cleanPass) {
-      const loggedUser: UserProfile = {
-        id: 'usr-admin-root',
-        name: savedCreds.name || 'Administrador FM Tech',
-        email: cleanEmail,
-        role: 'admin',
-        active: true,
-        created_at: new Date().toISOString(),
-      };
-      setCurrentUser(loggedUser);
-      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(loggedUser));
-      addAuditLog('Autenticação', 'LOGIN', `Login realizado com sucesso: ${cleanEmail}`, loggedUser.name);
+    try {
+      const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+      const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin + window.location.pathname,
+      });
+      if (error) {
+        return { success: false, error: translateAuthError(error.message) };
+      }
       return { success: true };
+    } catch (err: any) {
+      return { success: false, error: translateAuthError(err?.message) };
     }
-
-    // 3. Fallback com lista de usuários da aplicação
-    const matchedUser = users.find(u => u.email.toLowerCase() === cleanEmail);
-    if (matchedUser && (cleanPass === 'admin123' || !savedCreds)) {
-      setCurrentUser(matchedUser);
-      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(matchedUser));
-      addAuditLog('Autenticação', 'LOGIN', `Login de usuário: ${cleanEmail}`, matchedUser.name);
-      return { success: true };
-    }
-
-    return { success: false, error: 'E-mail ou senha incorretos. Verifique suas credenciais.' };
   };
 
   const logout = async () => {
+    const userName = currentUser?.name || 'Administrador';
+    const userEmail = currentUser?.email || '';
     try {
       const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
       if (client) {
@@ -642,17 +782,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     } catch {}
 
-    const userName = currentUser?.name || 'Administrador';
-    addAuditLog('Autenticação', 'LOGOUT', `Sessão encerrada pelo usuário: ${currentUser?.email || ''}`, userName);
+    addAuditLog('Autenticação', 'LOGOUT', `Sessão encerrada pelo usuário: ${userEmail}`, userName);
     setCurrentUser(null);
-    localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+    setSupabaseSessionActive(false);
+    sessionStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+    clearLegacyLocalAuthStorage();
   };
 
   const saveSetupToSupabase = async (adminData: { name: string; email: string; password: string }): Promise<{ success: boolean; error?: string }> => {
     const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-
-    // Salva as credenciais do admin localmente para garantia de acesso imediato
-    localStorage.setItem(STORAGE_KEYS.ADMIN_CREDS, JSON.stringify(adminData));
 
     if (client) {
       try {
@@ -1547,6 +1685,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updated));
       return updated;
     });
+    if (isValidUUID(id)) {
+      withSupabase((client) =>
+        client
+          .from('user_profiles')
+          .update({
+            ...(userData.name !== undefined ? { name: userData.name } : {}),
+            ...(userData.phone !== undefined ? { phone: userData.phone } : {}),
+            ...(userData.active !== undefined ? { active: userData.active } : {}),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', id)
+      );
+    }
     addAuditLog('Usuários', 'EDIÇÃO', `Dados do técnico/usuário atualizados: ID ${id}`);
   };
 
@@ -1571,7 +1722,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addAuditLog = (module: string, action: string, details: string, userName?: string) => {
     const newLog: AuditLog = {
       id: 'log-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-      user_name: userName || issuer.full_name,
+      user_name: userName || currentUser?.name || issuer.full_name,
       module,
       action,
       details,
@@ -1783,8 +1934,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         syncFromSupabase,
         isAuthenticated,
         currentUser,
+        sessionNotice,
+        clearSessionNotice,
         login,
         logout,
+        requestPasswordReset,
         saveSetupToSupabase,
         resetAllData,
         mercadoPago,

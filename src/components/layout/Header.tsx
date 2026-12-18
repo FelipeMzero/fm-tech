@@ -30,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   setSearchTerm,
   onToggleMobileMenu
 }) => {
-  const { darkMode, toggleDarkMode, issuer, supabaseConfig, logout, isSyncing, lastSyncAt, syncError, supabaseSessionActive, syncFromSupabase } = useAppStore();
+  const { darkMode, toggleDarkMode, issuer, currentUser, supabaseConfig, logout, isSyncing, lastSyncAt, syncError, supabaseSessionActive, syncFromSupabase } = useAppStore();
 
   const lastSyncLabel = lastSyncAt
     ? new Date(lastSyncAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -63,7 +63,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 hidden sm:flex items-center gap-1.5">
-              <span>Técnico: <strong className="font-medium text-slate-700 dark:text-slate-300">{issuer.full_name}</strong></span>
+              <span>Usuário: <strong className="font-medium text-slate-700 dark:text-slate-300">{currentUser?.name || issuer.full_name}</strong></span>
               <span>•</span>
               <span>CPF: <strong className="font-mono text-slate-700 dark:text-slate-300">{issuer.cpf}</strong></span>
             </p>

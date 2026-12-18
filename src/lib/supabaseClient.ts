@@ -16,6 +16,28 @@ let clientInstance: SupabaseClient | null = null;
 let lastUrl = '';
 let lastKey = '';
 
+/**
+ * Remove tokens antigos persistidos em localStorage para garantir que a sessão
+ * nunca permaneça salva após fechar o navegador/aba.
+ */
+export function clearLegacyLocalAuthStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('fmtech_auth_user');
+    localStorage.removeItem('fmtech_admin_credentials');
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignora falhas de acesso ao storage
+  }
+}
+
 export function getSupabaseClient(url?: string, anonKey?: string): SupabaseClient {
   const finalUrl = getCleanSupabaseUrl(url);
   const finalKey = getSupabaseAnonKey(anonKey);
@@ -23,10 +45,13 @@ export function getSupabaseClient(url?: string, anonKey?: string): SupabaseClien
   if (!clientInstance || lastUrl !== finalUrl || lastKey !== finalKey) {
     lastUrl = finalUrl;
     lastKey = finalKey;
+    clearLegacyLocalAuthStorage();
     clientInstance = createClient(finalUrl, finalKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
+        detectSessionInUrl: true,
+        storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
       },
     });
   }

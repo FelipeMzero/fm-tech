@@ -36,7 +36,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile = false,
   onCloseMobile
 }) => {
-  const { products, serviceOrders, licenses, logout, issuer } = useAppStore();
+  const { products, serviceOrders, licenses, logout, issuer, currentUser } = useAppStore();
 
   // Quantidade de produtos com estoque baixo
   const lowStockCount = products.filter(p => p.current_stock <= p.min_stock).length;
@@ -137,15 +137,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-2">
-        <div className="bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/60 space-y-1">
-          <div className="font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-            <span>Prestador PF</span>
-            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 px-1.5 py-0.5 rounded">Ativo</span>
+        {currentUser && (
+          <div className="bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700/60 space-y-1">
+            <div className="font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-2">
+              <span className="truncate">{currentUser.name}</span>
+              <span className="text-[9px] uppercase text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 px-1.5 py-0.5 rounded shrink-0">
+                {currentUser.role}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 truncate">{currentUser.email}</p>
           </div>
-          <p className="text-[10px] text-slate-400 leading-tight">
-            Documentos e recibos gerados exclusivamente com <strong>CPF</strong> do técnico.
-          </p>
-        </div>
+        )}
 
         <button
           onClick={logout}
