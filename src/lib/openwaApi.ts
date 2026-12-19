@@ -315,9 +315,45 @@ async function invokeOpenWA<T = any>(
   return data as T;
 }
 
+export async function listOpenWASessions(): Promise<Array<{ id?: string; sessionId?: string; name?: string; status?: string }>> {
+  const res = await invokeOpenWA('GET', '/api/sessions');
+  return Array.isArray(res) ? res : Array.isArray(res?.items) ? res.items : [];
+}
+
 export async function createOpenWASession(name: string): Promise<{ sessionId: string; [k: string]: any }> {
   const res = await invokeOpenWA('POST', '/api/sessions', { name });
   return { sessionId: res.sessionId || res.id || res.data?.sessionId, ...res };
+}
+
+/**
+ * Garante que o sessionId salvo exista de fato no servidor OpenWA.
+ * Se o servidor reiniciou (ex: Render Free) e apagou a sessão antiga, recria automaticamente.
+ */
+export async function ensureOpenWASession(
+  settings: WhatsAppSettings
+): Promise<{ sessionId: string; created: boolean }> {
+  const sessions = await listOpenWASessions();
+  const currentId = settings.session_id;
+  if (currentId) {
+    const found = sessions.find((s) => s.id === currentId || s.sessionId === currentId);
+    if (found) {
+      return { sessionId: currentId, created: false };
+    }
+  }
+
+  const byName = sessions.find((s) => s.name === (settings.session_name || 'fmtech-wa'));
+  const existingId = byName?.id || byName?.sessionId;
+  if (existingId) {
+    await saveWhatsAppSettings({ ...settings, session_id: existingId });
+    return { sessionId: existingId, created: false };
+  }
+
+  const created = await createOpenWASession(settings.session_name || 'fmtech-wa');
+  if (!created.sessionId) {
+    throw new Error('Servidor OpenWA não retornou sessionId ao criar sessão.');
+  }
+  await saveWhatsAppSettings({ ...settings, session_id: created.sessionId });
+  return { sessionId: created.sessionId, created: true };
 }
 
 export async function startOpenWASession(sessionId: string): Promise<any> {

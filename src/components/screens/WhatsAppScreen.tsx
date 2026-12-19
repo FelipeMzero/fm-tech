@@ -39,7 +39,7 @@ import {
   getEligibleWhatsAppQueue,
   renderWhatsAppTemplate,
   generateIptvPaymentLink,
-  createOpenWASession,
+  ensureOpenWASession,
   startOpenWASession,
   getOpenWASessionStatus,
   getOpenWAQrCode,
@@ -193,29 +193,38 @@ export const WhatsAppScreen: React.FC = () => {
   };
 
   const pollQrUntilReady = async (sid: string) => {
-    setQrPollingMsg('Aguardando servidor OpenWA iniciar e gerar QR Code...');
-    for (let attempt = 1; attempt <= 12; attempt++) {
+    setQrPollingMsg('Iniciando sessão no servidor OpenWA...');
+    let qrShown = false;
+    for (let attempt = 1; attempt <= 24; attempt++) {
       const statusRes = await getOpenWASessionStatus(sid).catch(() => ({}));
       const st = String(statusRes?.status || statusRes?.state || 'starting');
       setSessionStatus(st);
+
       if (st.toLowerCase() === 'ready' || st.toLowerCase() === 'connected') {
         setQrDataUrl('');
         setQrPollingMsg('');
         setPairingCode('');
-        notifySuccess('WhatsApp conectado e pronto!');
+        notifySuccess('WhatsApp conectado e pronto para disparos!');
         return;
       }
+
       const qrRes: any = await getOpenWAQrCode(sid).catch(() => ({}));
-      const raw = qrRes?.qr || qrRes?.qrCode || qrRes?.base64 || qrRes?.data?.qr;
+      const raw = qrRes?.qrCode || qrRes?.qr || qrRes?.base64 || qrRes?.data?.qrCode || qrRes?.data?.qr;
       if (raw) {
         await renderQrFromResponse(qrRes);
-        setQrPollingMsg('');
-        return;
+        qrShown = true;
+        setQrPollingMsg('QR Code pronto! Escaneie no WhatsApp (atualizando status automaticamente...)');
+      } else if (!qrShown) {
+        setQrPollingMsg(`Aguardando Chromium/OpenWA gerar o QR Code (${attempt}/24)...`);
       }
-      setQrPollingMsg(`Iniciando navegador no Render (${attempt}/12)...`);
+
       await new Promise((r) => setTimeout(r, 2500));
     }
-    setQrPollingMsg('Ainda iniciando. Clique em "Atualizar Status/QR" em alguns segundos ou use o Código por Número.');
+    if (!qrShown) {
+      setQrPollingMsg('Demorou além do esperado. Clique em "Atualizar Status/QR" ou tente "Gerar Código".');
+    } else {
+      setQrPollingMsg('QR Code exibido. Após escanear no celular, clique em "Atualizar Status/QR".');
+    }
   };
 
   const handleConnectOpenWA = async () => {
@@ -229,15 +238,9 @@ export const WhatsAppScreen: React.FC = () => {
       });
       setApiKeyInput('');
 
-      let sid = settings.session_id;
-      if (!sid) {
-        const created = await createOpenWASession(settings.session_name || 'fmtech-wa');
-        sid = created.sessionId;
-        await saveWhatsAppSettings({ ...settings, session_id: sid });
-        setSettings((prev) => ({ ...prev, session_id: sid }));
-      }
+      const { sessionId: sid } = await ensureOpenWASession(settings);
+      setSettings((prev) => ({ ...prev, session_id: sid }));
 
-      if (!sid) throw new Error('Não foi possível obter sessionId do OpenWA.');
       await startOpenWASession(sid).catch(() => {});
       await pollQrUntilReady(sid);
     } catch (err: any) {
@@ -259,23 +262,34 @@ export const WhatsAppScreen: React.FC = () => {
       });
       setApiKeyInput('');
 
-      let sid = settings.session_id;
-      if (!sid) {
-        const created = await createOpenWASession(settings.session_name || 'fmtech-wa');
-        sid = created.sessionId;
-        await saveWhatsAppSettings({ ...settings, session_id: sid });
-        setSettings((prev) => ({ ...prev, session_id: sid }));
-      }
-      if (!sid) throw new Error('Não foi possível obter sessionId do OpenWA.');
+      const { sessionId: sid } = await ensureOpenWASession(settings);
+      setSettings((prev) => ({ ...prev, session_id: sid }));
+
       await startOpenWASession(sid).catch(() => {});
-      // Pequena pausa para garantir engine pronta para pareamento
-      await new Promise((r) => setTimeout(r, 2000));
+      setQrPollingMsg('Preparando engine para pareamento por número...');
+
+      // Aguarda até o OpenWA ficar pronto para pareamento (qr_ready)
+      for (let i = 0; i < 15; i++) {
+        const stRes = await getOpenWASessionStatus(sid).catch(() => ({}));
+        const st = String(stRes?.status || stRes?.state || '');
+        setSessionStatus(st || 'starting');
+        if (st.toLowerCase() === 'qr_ready') break;
+        if (st.toLowerCase() === 'ready' || st.toLowerCase() === 'connected') {
+          setQrPollingMsg('');
+          notifySuccess('Este WhatsApp já está conectado!');
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      setQrPollingMsg('');
+
       const res = await requestOpenWAPairingCode(sid, pairingPhone);
       const code = res?.code || res?.pairingCode || res?.data?.code;
       if (!code) throw new Error('Servidor não retornou código de pareamento.');
       setPairingCode(String(code));
       notifySuccess('Código de pareamento gerado! Digite-o no seu WhatsApp.');
     } catch (err: any) {
+      setQrPollingMsg('');
       setErrorMsg(err?.message || 'Erro ao gerar código de pareamento por número.');
     } finally {
       setRequestingPairing(false);
@@ -283,18 +297,24 @@ export const WhatsAppScreen: React.FC = () => {
   };
 
   const handleRefreshQrAndStatus = async () => {
-    if (!settings.session_id) return;
     setConnectingWa(true);
     setErrorMsg('');
     try {
-      const statusRes = await getOpenWASessionStatus(settings.session_id);
+      const { sessionId: sid } = await ensureOpenWASession(settings);
+      setSettings((prev) => ({ ...prev, session_id: sid }));
+
+      const statusRes = await getOpenWASessionStatus(sid);
       const st = statusRes?.status || statusRes?.state || 'desconhecido';
       setSessionStatus(String(st));
       if (String(st).toLowerCase() === 'ready' || String(st).toLowerCase() === 'connected') {
         setQrDataUrl('');
+        setQrPollingMsg('');
         notifySuccess('WhatsApp conectado e pronto para disparos!');
       } else {
-        const qrRes = await getOpenWAQrCode(settings.session_id).catch(() => ({}));
+        if (String(st).toLowerCase() === 'stopped' || String(st).toLowerCase() === 'disconnected') {
+          await startOpenWASession(sid).catch(() => {});
+        }
+        const qrRes = await getOpenWAQrCode(sid).catch(() => ({}));
         await renderQrFromResponse(qrRes);
       }
     } catch (err: any) {
