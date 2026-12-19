@@ -491,29 +491,48 @@ DROP POLICY IF EXISTS "Acesso total autenticados em audit_logs" ON public.audit_
 DROP POLICY IF EXISTS "Acesso total autenticados em digital_licenses" ON public.digital_licenses;
 
 -- Políticas estritas para operadores ativos (is_active_staff())
+DROP POLICY IF EXISTS "Staff ativo em issuer_settings" ON public.issuer_settings;
 CREATE POLICY "Staff ativo em issuer_settings" ON public.issuer_settings FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em roles" ON public.roles;
 CREATE POLICY "Staff ativo em roles" ON public.roles FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em clients" ON public.clients;
 CREATE POLICY "Staff ativo em clients" ON public.clients FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em products" ON public.products;
 CREATE POLICY "Staff ativo em products" ON public.products FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em stock_movements" ON public.stock_movements;
 CREATE POLICY "Staff ativo em stock_movements" ON public.stock_movements FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em services" ON public.services;
 CREATE POLICY "Staff ativo em services" ON public.services FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em warranty_terms" ON public.warranty_terms;
 CREATE POLICY "Staff ativo em warranty_terms" ON public.warranty_terms FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em service_orders" ON public.service_orders;
 CREATE POLICY "Staff ativo em service_orders" ON public.service_orders FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em os_services" ON public.os_services;
 CREATE POLICY "Staff ativo em os_services" ON public.os_services FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em os_products" ON public.os_products;
 CREATE POLICY "Staff ativo em os_products" ON public.os_products FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em os_attachments" ON public.os_attachments;
 CREATE POLICY "Staff ativo em os_attachments" ON public.os_attachments FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em os_timeline_notes" ON public.os_timeline_notes;
 CREATE POLICY "Staff ativo em os_timeline_notes" ON public.os_timeline_notes FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em sales" ON public.sales;
 CREATE POLICY "Staff ativo em sales" ON public.sales FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em sale_items" ON public.sale_items;
 CREATE POLICY "Staff ativo em sale_items" ON public.sale_items FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em financial_transactions" ON public.financial_transactions;
 CREATE POLICY "Staff ativo em financial_transactions" ON public.financial_transactions FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em audit_logs" ON public.audit_logs;
 CREATE POLICY "Staff ativo em audit_logs" ON public.audit_logs FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
+DROP POLICY IF EXISTS "Staff ativo em digital_licenses" ON public.digital_licenses;
 CREATE POLICY "Staff ativo em digital_licenses" ON public.digital_licenses FOR ALL TO authenticated USING (public.is_active_staff()) WITH CHECK (public.is_active_staff());
 
 -- user_profiles: usuário lê seu próprio perfil; staff ativo gerencia todos; primeiro cadastro permitido apenas se não houver nenhum staff
+DROP POLICY IF EXISTS "Ler proprio perfil ou staff ativo" ON public.user_profiles;
 CREATE POLICY "Ler proprio perfil ou staff ativo" ON public.user_profiles
 FOR SELECT TO authenticated
 USING (id = auth.uid() OR public.is_active_staff());
 
+DROP POLICY IF EXISTS "Inserir perfil inicial ou por staff ativo" ON public.user_profiles;
 CREATE POLICY "Inserir perfil inicial ou por staff ativo" ON public.user_profiles
 FOR INSERT TO authenticated
 WITH CHECK (
@@ -521,11 +540,13 @@ WITH CHECK (
   OR (id = auth.uid() AND NOT EXISTS (SELECT 1 FROM public.user_profiles))
 );
 
+DROP POLICY IF EXISTS "Atualizar perfil por staff ativo" ON public.user_profiles;
 CREATE POLICY "Atualizar perfil por staff ativo" ON public.user_profiles
 FOR UPDATE TO authenticated
 USING (public.is_active_staff())
 WITH CHECK (public.is_active_staff());
 
+DROP POLICY IF EXISTS "Deletar perfil por staff ativo" ON public.user_profiles;
 CREATE POLICY "Deletar perfil por staff ativo" ON public.user_profiles
 FOR DELETE TO authenticated
 USING (public.is_active_staff());

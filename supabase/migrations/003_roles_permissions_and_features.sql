@@ -51,6 +51,10 @@ GRANT EXECUTE ON FUNCTION public.has_permission(TEXT, TEXT) TO authenticated;
 -- 3. Políticas RLS Granulares por Cargo
 -- service_orders
 DROP POLICY IF EXISTS "Staff ativo em service_orders" ON public.service_orders;
+DROP POLICY IF EXISTS "OS select por permissao" ON public.service_orders;
+DROP POLICY IF EXISTS "OS insert por permissao" ON public.service_orders;
+DROP POLICY IF EXISTS "OS update por permissao" ON public.service_orders;
+DROP POLICY IF EXISTS "OS delete por permissao" ON public.service_orders;
 CREATE POLICY "OS select por permissao" ON public.service_orders FOR SELECT TO authenticated USING (public.has_permission('os', 'view'));
 CREATE POLICY "OS insert por permissao" ON public.service_orders FOR INSERT TO authenticated WITH CHECK (public.has_permission('os', 'create'));
 CREATE POLICY "OS update por permissao" ON public.service_orders FOR UPDATE TO authenticated USING (public.has_permission('os', 'edit')) WITH CHECK (public.has_permission('os', 'edit'));
@@ -58,6 +62,10 @@ CREATE POLICY "OS delete por permissao" ON public.service_orders FOR DELETE TO a
 
 -- clients
 DROP POLICY IF EXISTS "Staff ativo em clients" ON public.clients;
+DROP POLICY IF EXISTS "Clients select por permissao" ON public.clients;
+DROP POLICY IF EXISTS "Clients insert por permissao" ON public.clients;
+DROP POLICY IF EXISTS "Clients update por permissao" ON public.clients;
+DROP POLICY IF EXISTS "Clients delete por permissao" ON public.clients;
 CREATE POLICY "Clients select por permissao" ON public.clients FOR SELECT TO authenticated USING (public.has_permission('clients', 'view'));
 CREATE POLICY "Clients insert por permissao" ON public.clients FOR INSERT TO authenticated WITH CHECK (public.has_permission('clients', 'create'));
 CREATE POLICY "Clients update por permissao" ON public.clients FOR UPDATE TO authenticated USING (public.has_permission('clients', 'edit')) WITH CHECK (public.has_permission('clients', 'edit'));
@@ -65,6 +73,10 @@ CREATE POLICY "Clients delete por permissao" ON public.clients FOR DELETE TO aut
 
 -- products
 DROP POLICY IF EXISTS "Staff ativo em products" ON public.products;
+DROP POLICY IF EXISTS "Products select por permissao" ON public.products;
+DROP POLICY IF EXISTS "Products insert por permissao" ON public.products;
+DROP POLICY IF EXISTS "Products update por permissao" ON public.products;
+DROP POLICY IF EXISTS "Products delete por permissao" ON public.products;
 CREATE POLICY "Products select por permissao" ON public.products FOR SELECT TO authenticated USING (public.has_permission('products', 'view'));
 CREATE POLICY "Products insert por permissao" ON public.products FOR INSERT TO authenticated WITH CHECK (public.has_permission('products', 'create'));
 CREATE POLICY "Products update por permissao" ON public.products FOR UPDATE TO authenticated USING (public.has_permission('products', 'edit')) WITH CHECK (public.has_permission('products', 'edit'));
@@ -72,6 +84,10 @@ CREATE POLICY "Products delete por permissao" ON public.products FOR DELETE TO a
 
 -- services
 DROP POLICY IF EXISTS "Staff ativo em services" ON public.services;
+DROP POLICY IF EXISTS "Services select por permissao" ON public.services;
+DROP POLICY IF EXISTS "Services insert por permissao" ON public.services;
+DROP POLICY IF EXISTS "Services update por permissao" ON public.services;
+DROP POLICY IF EXISTS "Services delete por permissao" ON public.services;
 CREATE POLICY "Services select por permissao" ON public.services FOR SELECT TO authenticated USING (public.has_permission('services', 'view'));
 CREATE POLICY "Services insert por permissao" ON public.services FOR INSERT TO authenticated WITH CHECK (public.has_permission('services', 'create'));
 CREATE POLICY "Services update por permissao" ON public.services FOR UPDATE TO authenticated USING (public.has_permission('services', 'edit')) WITH CHECK (public.has_permission('services', 'edit'));
@@ -79,6 +95,10 @@ CREATE POLICY "Services delete por permissao" ON public.services FOR DELETE TO a
 
 -- sales
 DROP POLICY IF EXISTS "Staff ativo em sales" ON public.sales;
+DROP POLICY IF EXISTS "Sales select por permissao" ON public.sales;
+DROP POLICY IF EXISTS "Sales insert por permissao" ON public.sales;
+DROP POLICY IF EXISTS "Sales update por permissao" ON public.sales;
+DROP POLICY IF EXISTS "Sales delete por permissao" ON public.sales;
 CREATE POLICY "Sales select por permissao" ON public.sales FOR SELECT TO authenticated USING (public.has_permission('sales', 'view'));
 CREATE POLICY "Sales insert por permissao" ON public.sales FOR INSERT TO authenticated WITH CHECK (public.has_permission('sales', 'create'));
 CREATE POLICY "Sales update por permissao" ON public.sales FOR UPDATE TO authenticated USING (public.has_permission('sales', 'edit')) WITH CHECK (public.has_permission('sales', 'edit'));
@@ -86,6 +106,10 @@ CREATE POLICY "Sales delete por permissao" ON public.sales FOR DELETE TO authent
 
 -- financial_transactions
 DROP POLICY IF EXISTS "Staff ativo em financial_transactions" ON public.financial_transactions;
+DROP POLICY IF EXISTS "Finance select por permissao" ON public.financial_transactions;
+DROP POLICY IF EXISTS "Finance insert por permissao" ON public.financial_transactions;
+DROP POLICY IF EXISTS "Finance update por permissao" ON public.financial_transactions;
+DROP POLICY IF EXISTS "Finance delete por permissao" ON public.financial_transactions;
 CREATE POLICY "Finance select por permissao" ON public.financial_transactions FOR SELECT TO authenticated USING (public.has_permission('financial', 'view'));
 CREATE POLICY "Finance insert por permissao" ON public.financial_transactions FOR INSERT TO authenticated WITH CHECK (public.has_permission('financial', 'create'));
 CREATE POLICY "Finance update por permissao" ON public.financial_transactions FOR UPDATE TO authenticated USING (public.has_permission('financial', 'edit')) WITH CHECK (public.has_permission('financial', 'edit'));
@@ -93,10 +117,14 @@ CREATE POLICY "Finance delete por permissao" ON public.financial_transactions FO
 
 -- issuer_settings & roles (somente settings.view / settings.edit)
 DROP POLICY IF EXISTS "Staff ativo em issuer_settings" ON public.issuer_settings;
+DROP POLICY IF EXISTS "Issuer select por permissao" ON public.issuer_settings;
+DROP POLICY IF EXISTS "Issuer write por permissao" ON public.issuer_settings;
 CREATE POLICY "Issuer select por permissao" ON public.issuer_settings FOR SELECT TO authenticated USING (public.is_active_staff());
 CREATE POLICY "Issuer write por permissao" ON public.issuer_settings FOR ALL TO authenticated USING (public.has_permission('settings', 'edit')) WITH CHECK (public.has_permission('settings', 'edit'));
 
 DROP POLICY IF EXISTS "Staff ativo em roles" ON public.roles;
+DROP POLICY IF EXISTS "Roles select staff" ON public.roles;
+DROP POLICY IF EXISTS "Roles write settings" ON public.roles;
 CREATE POLICY "Roles select staff" ON public.roles FOR SELECT TO authenticated USING (public.is_active_staff());
 CREATE POLICY "Roles write settings" ON public.roles FOR ALL TO authenticated USING (public.has_permission('settings', 'edit')) WITH CHECK (public.has_permission('settings', 'edit'));
 
