@@ -321,6 +321,19 @@ export async function getOpenWAQrCode(sessionId: string): Promise<{ qr?: string;
   return invokeOpenWA('GET', `/api/sessions/${sessionId}/qr`);
 }
 
+export async function requestOpenWAPairingCode(
+  sessionId: string,
+  phoneNumber: string
+): Promise<{ code?: string; pairingCode?: string; [k: string]: any }> {
+  const cleanPhone = formatWhatsAppPhone(phoneNumber);
+  if (!cleanPhone || cleanPhone.length < 10) {
+    throw new Error('Informe um número de WhatsApp válido com DDI + DDD (ex: 5592994116856).');
+  }
+  return invokeOpenWA('POST', `/api/sessions/${sessionId}/pairing-code`, {
+    phoneNumber: cleanPhone,
+  });
+}
+
 export async function deleteOpenWASession(sessionId: string): Promise<any> {
   return invokeOpenWA('DELETE', `/api/sessions/${sessionId}`);
 }

@@ -43,6 +43,7 @@ import {
   startOpenWASession,
   getOpenWASessionStatus,
   getOpenWAQrCode,
+  requestOpenWAPairingCode,
   deleteOpenWASession,
   sendOpenWAMessage,
 } from '../../lib/openwaApi';
@@ -77,6 +78,10 @@ export const WhatsAppScreen: React.FC = () => {
   // Estado Conexão OpenWA & QR
   const [sessionStatus, setSessionStatus] = useState<string>('desconhecido');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrPollingMsg, setQrPollingMsg] = useState<string>('');
+  const [pairingPhone, setPairingPhone] = useState<string>('5592994116856');
+  const [pairingCode, setPairingCode] = useState<string>('');
+  const [requestingPairing, setRequestingPairing] = useState<boolean>(false);
   const [connectingWa, setConnectingWa] = useState<boolean>(false);
   const [testPhone, setTestPhone] = useState<string>('5592994116856');
   const [sendingTestMsg, setSendingTestMsg] = useState<boolean>(false);
@@ -187,9 +192,36 @@ export const WhatsAppScreen: React.FC = () => {
     }
   };
 
+  const pollQrUntilReady = async (sid: string) => {
+    setQrPollingMsg('Aguardando servidor OpenWA iniciar e gerar QR Code...');
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      const statusRes = await getOpenWASessionStatus(sid).catch(() => ({}));
+      const st = String(statusRes?.status || statusRes?.state || 'starting');
+      setSessionStatus(st);
+      if (st.toLowerCase() === 'ready' || st.toLowerCase() === 'connected') {
+        setQrDataUrl('');
+        setQrPollingMsg('');
+        setPairingCode('');
+        notifySuccess('WhatsApp conectado e pronto!');
+        return;
+      }
+      const qrRes: any = await getOpenWAQrCode(sid).catch(() => ({}));
+      const raw = qrRes?.qr || qrRes?.qrCode || qrRes?.base64 || qrRes?.data?.qr;
+      if (raw) {
+        await renderQrFromResponse(qrRes);
+        setQrPollingMsg('');
+        return;
+      }
+      setQrPollingMsg(`Iniciando navegador no Render (${attempt}/12)...`);
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    setQrPollingMsg('Ainda iniciando. Clique em "Atualizar Status/QR" em alguns segundos ou use o Código por Número.');
+  };
+
   const handleConnectOpenWA = async () => {
     setConnectingWa(true);
     setErrorMsg('');
+    setPairingCode('');
     try {
       await saveWhatsAppSettings({
         ...settings,
@@ -207,21 +239,46 @@ export const WhatsAppScreen: React.FC = () => {
 
       if (!sid) throw new Error('Não foi possível obter sessionId do OpenWA.');
       await startOpenWASession(sid).catch(() => {});
-      const statusRes = await getOpenWASessionStatus(sid).catch(() => ({}));
-      const st = statusRes?.status || statusRes?.state || 'starting';
-      setSessionStatus(String(st));
-
-      if (String(st).toLowerCase() !== 'ready' && String(st).toLowerCase() !== 'connected') {
-        const qrRes = await getOpenWAQrCode(sid).catch(() => ({}));
-        await renderQrFromResponse(qrRes);
-      } else {
-        setQrDataUrl('');
-      }
-      notifySuccess('Sessão OpenWA iniciada! Escaneie o QR Code se ainda não estiver conectado.');
+      await pollQrUntilReady(sid);
     } catch (err: any) {
+      setQrPollingMsg('');
       setErrorMsg(err?.message || 'Erro ao conectar com o servidor OpenWA.');
     } finally {
       setConnectingWa(false);
+    }
+  };
+
+  const handleRequestPairingCode = async () => {
+    setRequestingPairing(true);
+    setErrorMsg('');
+    setPairingCode('');
+    try {
+      await saveWhatsAppSettings({
+        ...settings,
+        ...(apiKeyInput.trim() ? { api_key: apiKeyInput.trim() } : {}),
+      });
+      setApiKeyInput('');
+
+      let sid = settings.session_id;
+      if (!sid) {
+        const created = await createOpenWASession(settings.session_name || 'fmtech-wa');
+        sid = created.sessionId;
+        await saveWhatsAppSettings({ ...settings, session_id: sid });
+        setSettings((prev) => ({ ...prev, session_id: sid }));
+      }
+      if (!sid) throw new Error('Não foi possível obter sessionId do OpenWA.');
+      await startOpenWASession(sid).catch(() => {});
+      // Pequena pausa para garantir engine pronta para pareamento
+      await new Promise((r) => setTimeout(r, 2000));
+      const res = await requestOpenWAPairingCode(sid, pairingPhone);
+      const code = res?.code || res?.pairingCode || res?.data?.code;
+      if (!code) throw new Error('Servidor não retornou código de pareamento.');
+      setPairingCode(String(code));
+      notifySuccess('Código de pareamento gerado! Digite-o no seu WhatsApp.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao gerar código de pareamento por número.');
+    } finally {
+      setRequestingPairing(false);
     }
   };
 
@@ -802,12 +859,54 @@ export const WhatsAppScreen: React.FC = () => {
               )}
             </div>
 
+            {qrPollingMsg && (
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>{qrPollingMsg}</span>
+              </div>
+            )}
+
             {qrDataUrl && (
               <div className="p-4 rounded-xl bg-white border border-slate-200 flex flex-col items-center gap-2">
                 <p className="text-slate-700 font-semibold">Escaneie no WhatsApp → Dispositivos Conectados:</p>
                 <img src={qrDataUrl} alt="QR Code OpenWA" className="w-56 h-56 object-contain" />
               </div>
             )}
+
+            {/* Conectar com Número + Código de Pareamento (8 dígitos) */}
+            <div className="border-t dark:border-slate-800 pt-4 space-y-2">
+              <label className="font-semibold block text-slate-700 dark:text-slate-300">
+                Ou conectar usando Número + Código (sem precisar ler QR Code)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={pairingPhone}
+                  onChange={(e) => setPairingPhone(e.target.value)}
+                  placeholder="5592994116856"
+                  className="flex-1 p-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleRequestPairingCode}
+                  disabled={requestingPairing}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                >
+                  {requestingPairing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                  Gerar Código
+                </button>
+              </div>
+              {pairingCode && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-center space-y-1">
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                    No celular: WhatsApp → Aparelhos conectados → Conectar aparelho → Conectar com número de telefone:
+                  </p>
+                  <p className="text-2xl font-black tracking-widest font-mono text-emerald-900 dark:text-emerald-100">
+                    {pairingCode}
+                  </p>
+                </div>
+              )}
+            </div>
 
             {/* Teste rápido de envio */}
             <div className="border-t dark:border-slate-800 pt-4 space-y-2">
