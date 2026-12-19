@@ -175,7 +175,7 @@ export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
     batch_size: 10,
     batch_pause_sec: 180,
     daily_limit: 80,
-    plan_prices: { '2': 35, '5': 45, '10': 30, '11': 50 },
+    plan_prices: { '1m': 35, '3m': 95, '6m': 180, '12m': 320 },
   };
 }
 
@@ -193,7 +193,7 @@ export async function saveWhatsAppSettings(
     batch_size: settings.batch_size ?? 10,
     batch_pause_sec: settings.batch_pause_sec ?? 180,
     daily_limit: settings.daily_limit ?? 80,
-    plan_prices: settings.plan_prices ?? { '2': 35, '5': 45, '10': 30, '11': 50 },
+    plan_prices: settings.plan_prices ?? { '1m': 35, '3m': 95, '6m': 180, '12m': 320 },
   };
   if (settings.api_key && settings.api_key.trim()) {
     payload.api_key = settings.api_key.trim();
@@ -329,10 +329,12 @@ export async function sendOpenWAMessage(
 
 export async function generateIptvPaymentLink(
   client: SupabaseIptvClient,
-  planPrices: Record<string, number>
+  planPrices: Record<string, number>,
+  months: 1 | 3 | 6 | 12 = 1
 ): Promise<string> {
-  const planIdKey = String(client.plan_id || 2);
-  const amount = Number(planPrices[planIdKey] ?? 35);
+  const periodKey = `${months}m`;
+  const amount = Number(planPrices[periodKey] ?? planPrices['1m'] ?? 35);
+  const periodLabel = months === 1 ? '1 Mês' : `${months} Meses`;
   const baseUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
 
   try {
@@ -343,15 +345,15 @@ export async function generateIptvPaymentLink(
         payload: {
           items: [
             {
-              id: `iptv-${client.username}`,
-              title: `Renovação ${client.plan_name || 'IPTV/P2P'} - ${client.username}`,
-              description: `Renovação mensal de acesso IPTV/P2P (${client.notes || client.username})`,
+              id: `iptv-${client.username}-${periodKey}`,
+              title: `Renovação ${periodLabel} IPTV/P2P - ${client.username}`,
+              description: `Renovação ${periodLabel} (${client.notes || client.username})`,
               quantity: 1,
               currency_id: 'BRL',
               unit_price: parseFloat(amount.toFixed(2)),
             },
           ],
-          external_reference: `iptv_${client.id}_ext_${client.external_id || 0}`,
+          external_reference: `iptv_${client.id}_months_${months}_ext_${client.external_id || 0}`,
           statement_descriptor: 'FM TECH IPTV',
           back_urls: {
             success: `${baseUrl}/#/`,

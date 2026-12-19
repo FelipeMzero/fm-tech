@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_settings (
     batch_size INTEGER NOT NULL DEFAULT 10,
     batch_pause_sec INTEGER NOT NULL DEFAULT 180,
     daily_limit INTEGER NOT NULL DEFAULT 80,
-    plan_prices JSONB NOT NULL DEFAULT '{"2": 35.00, "5": 45.00, "10": 30.00, "11": 50.00}'::jsonb,
+    plan_prices JSONB NOT NULL DEFAULT '{"1m": 35.00, "3m": 95.00, "6m": 180.00, "12m": 320.00}'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );

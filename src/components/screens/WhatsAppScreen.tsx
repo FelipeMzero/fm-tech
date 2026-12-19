@@ -21,7 +21,6 @@ import {
   Power,
   Trash2,
 } from 'lucide-react';
-import { ENUM_PLANS } from '../../lib/iptvCatalog';
 import { listIptvClientsFromSupabase, SupabaseIptvClient } from '../../lib/iptvApi';
 import { uploadImageToSupabaseStorage } from '../../lib/supabaseClient';
 import { generateQRCodeDataUrl } from '../../lib/utils';
@@ -67,7 +66,7 @@ export const WhatsAppScreen: React.FC = () => {
     batch_size: 10,
     batch_pause_sec: 180,
     daily_limit: 80,
-    plan_prices: { '2': 35, '5': 45, '10': 30, '11': 50 },
+    plan_prices: { '1m': 35, '3m': 95, '6m': 180, '12m': 320 },
   });
   const [apiKeyInput, setApiKeyInput] = useState<string>('');
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
@@ -633,7 +632,7 @@ export const WhatsAppScreen: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {queueCandidates.map((item) => {
-                      const price = settings.plan_prices[String(item.client.plan_id || 2)] ?? 35;
+                      const price = settings.plan_prices['1m'] ?? 35;
                       return (
                         <tr key={item.client.id}>
                           <td className="p-3 font-semibold text-slate-900 dark:text-white">
@@ -831,23 +830,28 @@ export const WhatsAppScreen: React.FC = () => {
             <div className="border-t dark:border-slate-800 pt-4 space-y-3">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <DollarSign className="w-4 h-4 text-emerald-600" />
-                Preços dos Planos IPTV (Link Mercado Pago)
+                Preços dos Planos por Período (Link Mercado Pago)
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {ENUM_PLANS.map((plan) => (
-                  <div key={plan.id}>
-                    <label className="font-semibold block mb-1">{plan.name} (R$)</label>
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { key: '1m', label: '1 Mês (R$)', defaultVal: 35 },
+                  { key: '3m', label: '3 Meses (R$)', defaultVal: 95 },
+                  { key: '6m', label: '6 Meses (R$)', defaultVal: 180 },
+                  { key: '12m', label: '12 Meses (R$)', defaultVal: 320 },
+                ].map((period) => (
+                  <div key={period.key}>
+                    <label className="font-semibold block mb-1">{period.label}</label>
                     <input
                       type="number"
                       step="0.01"
                       min={1}
-                      value={settings.plan_prices[String(plan.id)] ?? 35}
+                      value={settings.plan_prices[period.key] ?? period.defaultVal}
                       onChange={(e) =>
                         setSettings({
                           ...settings,
                           plan_prices: {
                             ...settings.plan_prices,
-                            [String(plan.id)]: Number(e.target.value),
+                            [period.key]: Number(e.target.value),
                           },
                         })
                       }
