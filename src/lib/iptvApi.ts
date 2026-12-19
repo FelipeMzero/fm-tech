@@ -1,4 +1,4 @@
-import { getSupabaseClient } from './supabaseClient';
+import { getSupabaseClient, getCleanSupabaseUrl, getSupabaseAnonKey } from './supabaseClient';
 
 export interface IptvLineItem {
   id: number;
@@ -70,21 +70,43 @@ async function invokeWManage<T = any>(
   options?: { query?: Record<string, any>; body?: any }
 ): Promise<T> {
   const sb = getSupabaseClient();
-  const { data, error } = await sb.functions.invoke('wmanage-proxy', {
-    body: {
+  const { data: sess } = await sb.auth.getSession();
+  const accessToken = sess?.session?.access_token;
+  if (!accessToken) {
+    throw new Error('Sessão Supabase expirada. Faça login novamente.');
+  }
+
+  const res = await fetch(`${getCleanSupabaseUrl()}/functions/v1/wmanage-proxy`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      apikey: getSupabaseAnonKey(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
       method,
       path,
       query: options?.query,
       body: options?.body,
-    },
+    }),
   });
 
-  if (error) {
-    throw new Error(error.message || 'Erro ao comunicar com o proxy WManage.');
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    throw new Error(
+      `[WManage HTTP ${res.status}] ${data?.error || data?.message || data?.raw || 'Erro na Edge Function wmanage-proxy'}`
+    );
   }
 
   if (data && typeof data === 'object' && 'error' in data && !('items' in data) && !('id' in data) && !('success' in data)) {
-    throw new Error(String((data as any).message || (data as any).error || 'Erro na API WManage'));
+    throw new Error(String(data.message || data.error || 'Erro na API WManage'));
   }
 
   return data as T;

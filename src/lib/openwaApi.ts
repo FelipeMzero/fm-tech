@@ -1,4 +1,4 @@
-import { getSupabaseClient } from './supabaseClient';
+import { getSupabaseClient, getCleanSupabaseUrl, getSupabaseAnonKey } from './supabaseClient';
 import { SupabaseIptvClient } from './iptvApi';
 
 export type WhatsAppTemplateKey =
@@ -268,24 +268,38 @@ async function invokeOpenWA<T = any>(
   body?: any
 ): Promise<T> {
   const sb = getSupabaseClient();
-  const { data, error } = await sb.functions.invoke('openwa-proxy', {
-    body: { method, path, body },
-  });
-  if (error) {
-    let detail = error.message || 'Erro ao conectar na Edge Function openwa-proxy.';
-    try {
-      const ctx = (error as any).context;
-      if (ctx && typeof ctx.json === 'function') {
-        const errBody = await ctx.json();
-        if (errBody?.error || errBody?.message) {
-          detail = String(errBody.error || errBody.message);
-        }
-      }
-    } catch {}
-    throw new Error(detail);
+  const { data: sess } = await sb.auth.getSession();
+  const accessToken = sess?.session?.access_token;
+  if (!accessToken) {
+    throw new Error('Sessão Supabase expirada. Faça login novamente.');
   }
+
+  const res = await fetch(`${getCleanSupabaseUrl()}/functions/v1/openwa-proxy`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      apikey: getSupabaseAnonKey(),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ method, path, body }),
+  });
+
+  const text = await res.text();
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { raw: text };
+  }
+
+  if (!res.ok) {
+    throw new Error(
+      `[OpenWA HTTP ${res.status}] ${data?.error || data?.message || data?.raw || 'Erro na Edge Function openwa-proxy'}`
+    );
+  }
+
   if (data && typeof data === 'object' && 'error' in data && !('id' in data) && !('sessionId' in data)) {
-    throw new Error(String((data as any).message || (data as any).error || 'Erro no servidor OpenWA'));
+    throw new Error(String(data.message || data.error || 'Erro no servidor OpenWA'));
   }
   return data as T;
 }
