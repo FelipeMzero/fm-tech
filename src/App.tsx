@@ -9,6 +9,7 @@ import { POSScreen } from './components/screens/POSScreen';
 import { ClientsScreen } from './components/screens/ClientsScreen';
 import { ProductsScreen } from './components/screens/ProductsScreen';
 import { LicensesScreen } from './components/screens/LicensesScreen';
+import { IPTVScreen } from './components/screens/IPTVScreen';
 import { ServicesScreen } from './components/screens/ServicesScreen';
 import { FinancialScreen } from './components/screens/FinancialScreen';
 import { ReportsScreen } from './components/screens/ReportsScreen';
@@ -302,6 +303,7 @@ export const App: React.FC = () => {
           {activeTab === 'products' && <ProductsScreen />}
 
           {activeTab === 'licenses' && <LicensesScreen />}
+          {activeTab === 'iptv' && <IPTVScreen />}
 
           {activeTab === 'services' && <ServicesScreen />}
 

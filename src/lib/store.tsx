@@ -301,13 +301,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         usersRes,
         auditRes,
       ] = await Promise.all([
-        client.from('issuer_settings').select('*').limit(1).maybeSingle(),
-        client.from('clients').select('*').order('created_at', { ascending: false }),
+        client.rpc('get_issuer_settings_secure'),
+        client.rpc('get_clients_secure'),
         client.from('products').select('*').order('created_at', { ascending: false }),
         client.from('services').select('*').order('created_at', { ascending: false }),
         client.from('warranty_terms').select('*').order('created_at', { ascending: false }),
-        client.from('digital_licenses').select('*').order('created_at', { ascending: false }),
-        client.from('service_orders').select('*').order('created_at', { ascending: false }),
+        client.rpc('get_digital_licenses_secure'),
+        client.rpc('get_service_orders_secure'),
         client.from('os_services').select('*'),
         client.from('os_products').select('*'),
         client.from('os_attachments').select('*'),
@@ -572,21 +572,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         authSubscription = listener.subscription;
 
-        // Busca issuer_settings público para exibir dados reais já na tela de Login
-        const { data: issuerRow } = await client
-          .from('issuer_settings')
-          .select('*')
-          .limit(1)
-          .maybeSingle();
+        // Busca apenas branding público mínimo (trade_name e logo_url) para a tela de Login
+        const { data: brandingRow } = await client.rpc('get_public_branding');
 
-        if (active && issuerRow) {
+        if (active && brandingRow) {
           setIssuer(prev => {
             const merged: IssuerSettings = {
               ...prev,
-              ...issuerRow,
-              updated_at: issuerRow.updated_at || new Date().toISOString(),
+              ...(brandingRow.trade_name ? { trade_name: brandingRow.trade_name } : {}),
+              ...(brandingRow.logo_url ? { logo_url: brandingRow.logo_url } : {}),
             };
-            localStorage.setItem(STORAGE_KEYS.ISSUER, JSON.stringify(merged));
             return merged;
           });
           setSetupCompleted(true);

@@ -20,6 +20,7 @@ import {
   LogOut,
   KeyRound,
   CreditCard,
+  Tv,
   X
 } from 'lucide-react';
 
@@ -45,6 +46,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Quantidade de OS abertas/em andamento
   const openOSCount = serviceOrders.filter(o => !['finalizado', 'entregue', 'cancelado'].includes(o.status)).length;
 
+  const isAdmin = !currentUser || currentUser.role?.toLowerCase() === 'admin' || currentUser.role?.toLowerCase() === 'administrador';
+  const adminOnlyTabs = new Set(['users', 'audit', 'issuer', 'database', 'setup', 'mercadopago']);
+
   const menuItems = [
     { id: 'dashboard', label: 'Painel Geral', icon: LayoutDashboard },
     { id: 'os', label: 'Ordens de Serviço', icon: Wrench, badge: openOSCount > 0 ? openOSCount : null, badgeColor: 'bg-blue-600 text-white' },
@@ -53,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'clients', label: 'Clientes & Fornec.', icon: Users },
     { id: 'products', label: 'Peças & Estoque', icon: Package, badge: lowStockCount > 0 ? lowStockCount : null, badgeColor: 'bg-amber-500 text-white', alertIcon: lowStockCount > 0 },
     { id: 'licenses', label: 'Licenças Digitais', icon: KeyRound, badge: availableLicensesCount > 0 ? availableLicensesCount : null, badgeColor: 'bg-emerald-600 text-white' },
+    { id: 'iptv', label: 'Painel IPTV / P2P', icon: Tv, sub: 'WManage / WWPanel' },
     { id: 'services', label: 'Catálogo de Serviços', icon: ClipboardList },
     { id: 'financial', label: 'Financeiro & Recibos', icon: DollarSign },
     { id: 'mercadopago', label: 'Mercado Pago', icon: CreditCard, sub: 'Checkout Pro & Pix' },
@@ -63,7 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'issuer', label: 'Emitente (CPF)', icon: UserCheck, highlight: true },
     { id: 'database', label: 'SQL Supabase & API', icon: Database, tech: true },
     { id: 'setup', label: 'Instalação / Setup', icon: Settings, sub: 'Supabase & Admin' },
-  ];
+  ].filter((item) => isAdmin || !adminOnlyTabs.has(item.id));
 
   const renderContent = (isMobile: boolean = false) => (
     <>

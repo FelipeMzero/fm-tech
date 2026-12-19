@@ -78,11 +78,19 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   const [confirmingManual, setConfirmingManual] = useState<boolean>(false);
   const [copiedCleanOSLink, setCopiedCleanOSLink] = useState<boolean>(false);
 
-  // Copia o link direto e claro da OS
+  // Assinatura Digital do Cliente
+  const signatureCanvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const [isDrawingSignature, setIsDrawingSignature] = useState<boolean>(false);
+  const [hasSignatureStroke, setHasSignatureStroke] = useState<boolean>(false);
+  const [savingSignature, setSavingSignature] = useState<boolean>(false);
+  const [signatureSavedNotice, setSignatureSavedNotice] = useState<boolean>(false);
+
+  // Copia o link direto e claro da OS (usa token seguro para evitar enumeração)
   const handleCopyOSLink = () => {
     if (!currentOS) return;
     const baseUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
-    const cleanUrl = `${baseUrl}/#/os/${currentOS.os_number}`;
+    const tokenOrNum = currentOS.public_tracking_token || currentOS.os_number;
+    const cleanUrl = `${baseUrl}/#/os/${tokenOrNum}`;
     navigator.clipboard.writeText(cleanUrl);
     setCopiedCleanOSLink(true);
     setTimeout(() => setCopiedCleanOSLink(false), 2500);
@@ -92,7 +100,8 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   const handleShareOSWhatsApp = () => {
     if (!currentOS) return;
     const baseUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
-    const cleanUrl = `${baseUrl}/#/os/${currentOS.os_number}`;
+    const tokenOrNum = currentOS.public_tracking_token || currentOS.os_number;
+    const cleanUrl = `${baseUrl}/#/os/${tokenOrNum}`;
     const text = encodeURIComponent(
       `Olá ${client?.name || ''}, acompanhe e pague sua Ordem de Serviço #${currentOS.os_number} da FM Tech pelo link seguro: ${cleanUrl}`
     );
@@ -163,35 +172,19 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
         }
       }
 
-      // 2. Tenta recuperar do Supabase se o banco de dados estiver acessível
+      // 2. Tenta recuperar do Supabase via RPC pública segura (exige token completo, impede enumeração)
       const fetchRemoteOS = async () => {
+        if (!activeToken || activeToken.trim().length < 12) return;
         setFetchingRemote(true);
         try {
           const supabase = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-          const isNumeric = /^\d+$/.test(activeToken);
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeToken);
+          const { data, error } = await supabase.rpc('get_public_os_by_token', {
+            p_token: activeToken.trim(),
+          });
 
-          let query = supabase
-            .from('service_orders')
-            .select(`
-              *,
-              client:clients(*),
-              services:os_services(*),
-              products:os_products(*)
-            `);
-
-          if (isNumeric) {
-            query = query.eq('os_number', Number(activeToken));
-          } else if (isUuid) {
-            query = query.or(`public_tracking_token.eq.${activeToken},id.eq.${activeToken}`);
-          } else {
-            query = query.ilike('public_tracking_token', activeToken);
-          }
-
-          const { data, error } = await query.maybeSingle();
-          if (data && !error) {
-            importOSFromPublicLink(data, data.client);
-            setTokenInput(data.public_tracking_token || String(data.os_number));
+          if (data?.os && !error) {
+            importOSFromPublicLink(data.os, data.os.client);
+            setTokenInput(data.os.public_tracking_token || activeToken);
           }
         } catch (e) {
           console.warn('Erro ao buscar OS remota:', e);
@@ -293,8 +286,18 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   };
 
   // Aprovar Orçamento Online
-  const handleApproveBudget = () => {
+  const handleApproveBudget = async () => {
     if (!currentOS) return;
+    if (isPublicAccess && currentOS.public_tracking_token) {
+      try {
+        const supabase = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+        await supabase.rpc('approve_public_os_by_token', {
+          p_token: currentOS.public_tracking_token,
+        });
+      } catch (e) {
+        console.warn('Erro ao aprovar orçamento via RPC pública:', e);
+      }
+    }
     updateServiceOrder(currentOS.id, {
       status: 'aprovado',
     });
@@ -317,6 +320,82 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     navigator.clipboard.writeText(pixPayloadStr);
     setCopiedPix(true);
     setTimeout(() => setCopiedPix(false), 2000);
+  };
+
+  // Handlers do Canvas de Assinatura Digital
+  const getCanvasPoint = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const startSignatureDraw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { x, y } = getCanvasPoint(e);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    setIsDrawingSignature(true);
+    setHasSignatureStroke(true);
+  };
+
+  const moveSignatureDraw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    if (!isDrawingSignature) return;
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { x, y } = getCanvasPoint(e);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const endSignatureDraw = () => {
+    setIsDrawingSignature(false);
+  };
+
+  const clearSignatureCanvas = () => {
+    const canvas = signatureCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHasSignatureStroke(false);
+  };
+
+  const handleSaveSignature = async () => {
+    const canvas = signatureCanvasRef.current;
+    if (!canvas || !currentOS || !hasSignatureStroke) return;
+    setSavingSignature(true);
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      if (currentOS.public_tracking_token) {
+        const supabase = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+        await supabase.rpc('save_public_os_signature', {
+          p_token: currentOS.public_tracking_token,
+          p_signature_data_url: dataUrl,
+        });
+      }
+      updateServiceOrder(currentOS.id, {
+        client_signature_url: dataUrl,
+        client_signed_at: new Date().toISOString(),
+      });
+      setSignatureSavedNotice(true);
+      setTimeout(() => setSignatureSavedNotice(false), 4000);
+    } catch (e) {
+      console.warn('Erro ao salvar assinatura digital:', e);
+    } finally {
+      setSavingSignature(false);
+    }
   };
 
   // Verificação de Pagamento Pendente
@@ -912,18 +991,94 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {currentOS.attachments.map((att) => (
-                  <div key={att.id} className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-800">
-                    <img src={att.file_url} alt={att.caption} className="w-full h-32 object-cover hover:scale-105 transition-transform" />
+                  <a
+                    key={att.id}
+                    href={att.file_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-800 block group"
+                    title="Abrir foto em tamanho original"
+                  >
+                    <img src={att.file_url} alt={att.caption || 'Foto do equipamento'} className="w-full h-32 object-cover group-hover:scale-105 transition-transform" />
                     {att.caption && (
                       <p className="p-1.5 text-[10px] text-slate-600 dark:text-slate-400 font-medium truncate">
                         {att.caption}
                       </p>
                     )}
-                  </div>
+                  </a>
                 ))}
               </div>
             </div>
           )}
+
+          {/* Assinatura Digital do Cliente (Aprovação / Retirada) */}
+          <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3 bg-slate-50/70 dark:bg-slate-900/40">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                Assinatura Digital do Cliente (Aprovação / Retirada)
+              </span>
+              {currentOS.client_signed_at && (
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                  Assinado em {formatDateTime(currentOS.client_signed_at)}
+                </span>
+              )}
+            </div>
+
+            {currentOS.client_signature_url ? (
+              <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-col items-center gap-2">
+                <img
+                  src={currentOS.client_signature_url}
+                  alt="Assinatura digital do cliente"
+                  className="max-h-28 object-contain"
+                />
+                {signatureSavedNotice && (
+                  <p className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Assinatura registrada com segurança!
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Assine no quadro abaixo usando o dedo ou o mouse para confirmar a aprovação do orçamento ou retirada do equipamento:
+                </p>
+                <div className="bg-white border-2 border-dashed border-slate-300 rounded-lg overflow-hidden touch-none">
+                  <canvas
+                    ref={signatureCanvasRef}
+                    width={560}
+                    height={150}
+                    onMouseDown={startSignatureDraw}
+                    onMouseMove={moveSignatureDraw}
+                    onMouseUp={endSignatureDraw}
+                    onMouseLeave={endSignatureDraw}
+                    onTouchStart={startSignatureDraw}
+                    onTouchMove={moveSignatureDraw}
+                    onTouchEnd={endSignatureDraw}
+                    className="w-full h-36 cursor-crosshair block"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={clearSignatureCanvas}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg bg-white"
+                  >
+                    Limpar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasSignatureStroke || savingSignature}
+                    onClick={handleSaveSignature}
+                    className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5"
+                  >
+                    {savingSignature ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    Confirmar Assinatura
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Tabela de Itens, Serviços e Licenças */}
           <div className="space-y-3">

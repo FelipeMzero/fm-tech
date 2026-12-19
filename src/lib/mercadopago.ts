@@ -1,5 +1,6 @@
 import { ServiceOrder, Client, MercadoPagoSettings, MercadoPagoPreference } from './types';
 import { encodeOSSharePayload } from './utils';
+import { getSupabaseClient } from './supabaseClient';
 
 export interface PreferenceResult {
   success: boolean;
@@ -186,46 +187,65 @@ export async function createMercadoPagoPreference(
     };
   }
 
-  // Se tiver Access Token válido, tenta criar via API oficial do Mercado Pago
+  const payload: any = {
+    items: [
+      {
+        id: `os-${os.os_number}`,
+        title: `OS #${os.os_number} - FM Tech (${os.equipment_type || 'Serviço de Tecnologia'})`,
+        description: os.reported_defect || 'Serviços técnicos, componentes e licenças',
+        quantity: 1,
+        currency_id: 'BRL',
+        unit_price: parseFloat(amount.toFixed(2)),
+      },
+    ],
+    payer: {
+      name: client?.name || 'Cliente Consumidor',
+      email: client?.email || 'cliente@fmtech.com.br',
+      phone: {
+        area_code: '11',
+        number: (client?.phone || client?.whatsapp || '999999999').replace(/\D/g, '').slice(-9),
+      },
+      identification: {
+        type: client?.person_type === 'PJ' ? 'CNPJ' : 'CPF',
+        number: (client?.document || '00000000000').replace(/\D/g, ''),
+      },
+    },
+    back_urls: backUrls,
+    auto_return: settings?.auto_return || 'approved',
+    external_reference: `fmt_os_${os.id}_num_${os.os_number}_hash_${os.public_tracking_token}`,
+    statement_descriptor: settings?.statement_descriptor || 'FM TECH',
+    payment_methods: {
+      installments: settings?.max_installments || 12,
+    },
+  };
+
+  if (settings?.notification_url && settings.notification_url.trim() && !settings.notification_url.includes('github.io')) {
+    payload.notification_url = settings.notification_url.trim();
+  }
+
+  // 1. Tenta primeiro via Supabase Edge Function segura (MP_ACCESS_TOKEN fica apenas no servidor)
+  try {
+    const sb = getSupabaseClient();
+    const { data: fnData, error: fnErr } = await sb.functions.invoke('mercadopago-checkout', {
+      body: { action: 'create_preference', payload },
+    });
+    if (!fnErr && fnData?.success && fnData?.preferenceId) {
+      const paymentUrl = isSandbox ? fnData.sandbox_init_point : fnData.init_point;
+      return {
+        success: true,
+        preferenceId: fnData.preferenceId,
+        paymentUrl: paymentUrl || fnData.init_point,
+        sandboxPaymentUrl: fnData.sandbox_init_point,
+        isSimulated: false,
+      };
+    }
+  } catch {
+    // Segue para fallback caso a Edge Function ainda não esteja implantada
+  }
+
+  // 2. Fallback: se houver Access Token configurado localmente, tenta chamada direta
   if (token && (token.startsWith('APP_USR-') || token.startsWith('TEST-'))) {
     try {
-      const payload: any = {
-        items: [
-          {
-            id: `os-${os.os_number}`,
-            title: `OS #${os.os_number} - FM Tech (${os.equipment_type || 'Serviço de Tecnologia'})`,
-            description: os.reported_defect || 'Serviços técnicos, componentes e licenças',
-            quantity: 1,
-            currency_id: 'BRL',
-            unit_price: parseFloat(amount.toFixed(2)),
-          },
-        ],
-        payer: {
-          name: client?.name || 'Cliente Consumidor',
-          email: client?.email || 'cliente@fmtech.com.br',
-          phone: {
-            area_code: '11',
-            number: (client?.phone || client?.whatsapp || '999999999').replace(/\D/g, '').slice(-9),
-          },
-          identification: {
-            type: client?.person_type === 'PJ' ? 'CNPJ' : 'CPF',
-            number: (client?.document || '00000000000').replace(/\D/g, ''),
-          },
-        },
-        back_urls: backUrls,
-        auto_return: settings?.auto_return || 'approved',
-        external_reference: `fmt_os_${os.id}_num_${os.os_number}_hash_${os.public_tracking_token}`,
-        statement_descriptor: settings?.statement_descriptor || 'FM TECH',
-        payment_methods: {
-          installments: settings?.max_installments || 12,
-        },
-      };
-
-      // Define notification_url apenas se for um endpoint backend válido que aceite POST (não estático como github.io)
-      if (settings?.notification_url && settings.notification_url.trim() && !settings.notification_url.includes('github.io')) {
-        payload.notification_url = settings.notification_url.trim();
-      }
-
       const res = await fetch('https://api.mercadopago.com/checkout/preferences', {
         method: 'POST',
         headers: {

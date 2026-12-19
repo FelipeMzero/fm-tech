@@ -128,23 +128,43 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
     return matchesStatus && matchesSearch;
   });
 
-  // Geração de mensagem formatada para WhatsApp
+  // Geração de mensagem formatada para WhatsApp por status
   const handleShareWhatsApp = (os: ServiceOrder) => {
     const client = clients.find(c => c.id === os.client_id);
     const cleanPhone = (client?.whatsapp || client?.phone || '').replace(/\D/g, '');
     const trackingUrl = buildPublicOSUrl(os, client);
-    const paymentLinkText = (os.status === 'aguardando_pagamento' || !os.invoiced)
+    const osCode = `#${os.os_number.toString().padStart(4, '0')}`;
+    const equip = `${os.equipment_type} ${os.brand || ''} ${os.model || ''}`.trim();
+
+    const statusTemplates: Record<string, string> = {
+      orcamento: `O orçamento da sua OS *${osCode}* (${equip}) foi gerado no valor de *${formatCurrency(os.total_amount)}*.`,
+      aguardando_aprovacao: `O diagnóstico da sua OS *${osCode}* (${equip}) está pronto! Valor: *${formatCurrency(os.total_amount)}*. Acesse o link abaixo para conferir e aprovar online:`,
+      aguardando_pecas: `Sua OS *${osCode}* (${equip}) está *aguardando chegada de peças* para darmos continuidade ao reparo.`,
+      em_andamento: `Seu equipamento (${equip}) da OS *${osCode}* já está *em bancada / em andamento* com nossa equipe técnica.`,
+      aguardando_pagamento: `Sua OS *${osCode}* (${equip}) está pronta e *aguardando pagamento* de *${formatCurrency(os.total_amount)}*.`,
+      finalizado: `Boa notícia! Sua OS *${osCode}* (${equip}) foi *finalizada* e está pronta para retirada.`,
+      entregue: `Confirmamos a entrega da sua OS *${osCode}* (${equip}). Obrigado pela preferência!`,
+    };
+
+    const statusMsg =
+      statusTemplates[os.status] ||
+      `Sua Ordem de Serviço *${osCode}* (${equip}) está com o status: *${OS_STATUS_DETAILS[os.status]?.label.toUpperCase()}*. Valor Total: *${formatCurrency(os.total_amount)}*.`;
+
+    const paymentLinkText = (os.status === 'aguardando_pagamento' || (!os.invoiced && ['aprovado', 'finalizado'].includes(os.status)))
       ? `\n\n💳 *Pagamento Online (Mercado Pago / PIX):*\n${os.mp_payment_url || trackingUrl}`
+      : '';
+
+    const pixInfo = issuer.pix_key
+      ? `\nChave PIX (${issuer.pix_key_type}): *${issuer.pix_key}*`
       : '';
 
     const text = encodeURIComponent(
       `Olá ${client?.name || 'Cliente'}!\n` +
-      `Aqui é da assistência técnica *${issuer.trade_name || issuer.full_name}* (Técnico: ${issuer.full_name} - CPF: ${issuer.cpf}).\n\n` +
-      `Sua Ordem de Serviço *#${os.os_number.toString().padStart(4, '0')}* do equipamento *${os.equipment_type} ${os.brand} ${os.model}* está com o status: *${OS_STATUS_DETAILS[os.status]?.label.toUpperCase()}*.\n` +
-      `Valor Total: *${formatCurrency(os.total_amount)}*\n\n` +
-      `Você pode acompanhar as fotos, laudo e aprovar o orçamento pelo link público seguro:\n` +
-      `${trackingUrl}${paymentLinkText}\n\n` +
-      `Chave PIX (${issuer.pix_key_type}): *${issuer.pix_key}*\n` +
+      `Aqui é da *${issuer.trade_name || issuer.full_name}*.\n\n` +
+      `${statusMsg}\n\n` +
+      `🔗 *Acompanhe fotos, laudo e assinatura pelo link seguro:*\n` +
+      `${trackingUrl}${paymentLinkText}\n` +
+      `${pixInfo}\n\n` +
       `Qualquer dúvida estamos à disposição!`
     );
 

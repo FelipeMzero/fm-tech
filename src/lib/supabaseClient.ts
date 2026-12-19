@@ -1,7 +1,10 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-export const DEFAULT_SUPABASE_URL = 'https://qovxwtylbyfhuficavjz.supabase.co';
-export const DEFAULT_SUPABASE_KEY = 'sb_publishable_wbe-ee2hxNf9d_ZfqmyffA_KWLUioVa';
+const viteEnv = (import.meta as unknown as { env?: Record<string, string> }).env;
+export const DEFAULT_SUPABASE_URL =
+  viteEnv?.VITE_SUPABASE_URL || 'https://qovxwtylbyfhuficavjz.supabase.co';
+export const DEFAULT_SUPABASE_KEY =
+  viteEnv?.VITE_SUPABASE_ANON_KEY || 'sb_publishable_wbe-ee2hxNf9d_ZfqmyffA_KWLUioVa';
 
 export function getCleanSupabaseUrl(url?: string): string {
   const raw = url || localStorage.getItem('mapos_pf_supabase_url') || DEFAULT_SUPABASE_URL;
@@ -109,6 +112,13 @@ export async function uploadImageToSupabaseStorage(
       .upload(filePath, file, { upsert: true, contentType: file.type });
 
     if (!error) {
+      // Prefere URL assinada (compatível com bucket privado) e usa URL pública apenas como fallback
+      const { data: signedData } = await client.storage
+        .from('fmtech-assets')
+        .createSignedUrl(filePath, 60 * 60 * 24 * 365);
+      if (signedData?.signedUrl) {
+        return { publicUrl: signedData.signedUrl, fromStorage: true };
+      }
       const { data } = client.storage.from('fmtech-assets').getPublicUrl(filePath);
       if (data?.publicUrl) {
         return { publicUrl: data.publicUrl, fromStorage: true };

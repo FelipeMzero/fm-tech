@@ -254,6 +254,10 @@ export interface ServiceOrder {
   mp_payment_status?: 'pending' | 'approved' | 'rejected' | 'in_process';
   nfse_number?: string;
 
+  // Assinatura digital do cliente (Portal / Retirada)
+  client_signature_url?: string;
+  client_signed_at?: string;
+
   // Relações em memória / aninhadas
   services: OSServiceItem[];
   products: OSProductItem[];
