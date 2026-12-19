@@ -18,6 +18,7 @@ import {
   Zap,
   AlertTriangle,
   CloudDownload,
+  Coins,
 } from 'lucide-react';
 import {
   ENUM_PLANS,
@@ -47,6 +48,7 @@ import {
   getIptvApps,
   activateIptvApp,
   getIptvAppActivations,
+  getIptvCreditsBalance,
 } from '../../lib/iptvApi';
 
 type FilterTab = 'queue' | 'expiring3d' | 'expired' | 'active' | 'all' | 'trials';
@@ -69,6 +71,7 @@ function getQueuePriority(item: SupabaseIptvClient): number {
 
 export const IPTVScreen: React.FC = () => {
   const [clientsList, setClientsList] = useState<SupabaseIptvClient[]>([]);
+  const [creditsBalance, setCreditsBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [syncingWManage, setSyncingWManage] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -137,8 +140,12 @@ export const IPTVScreen: React.FC = () => {
     setLoading(true);
     setErrorMsg('');
     try {
-      const data = await listIptvClientsFromSupabase();
+      const [data, balance] = await Promise.all([
+        listIptvClientsFromSupabase(),
+        getIptvCreditsBalance(),
+      ]);
       setClientsList(data);
+      if (balance !== null) setCreditsBalance(balance);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erro ao carregar clientes IPTV do Supabase.');
     } finally {
@@ -637,7 +644,15 @@ export const IPTVScreen: React.FC = () => {
       </div>
 
       {/* Cards Resumo */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <div className="bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-3">
+          <span className="text-[11px] font-bold uppercase text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+            <Coins className="w-3.5 h-3.5" /> Créditos WManage
+          </span>
+          <p className="text-2xl font-black text-indigo-900 dark:text-indigo-100 mt-1">
+            {creditsBalance !== null ? creditsBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
+          </p>
+        </div>
         <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-3">
           <span className="text-[11px] font-bold uppercase text-amber-700 dark:text-amber-300">Prestes a Vencer (≤ 3 dias)</span>
           <p className="text-2xl font-black text-amber-900 dark:text-amber-100 mt-1">{stats.expiring3d}</p>

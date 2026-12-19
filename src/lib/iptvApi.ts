@@ -221,6 +221,24 @@ export async function getIptvAppActivations(idUser: number): Promise<IptvAppActi
   return invokeWManage<IptvAppActivation[]>('GET', `/lines/app-activations/${idUser}`);
 }
 
+/**
+ * Consulta o saldo atual de créditos da conta WManage usando /migrations/v2/validate
+ * com item malformado (sem efeitos colaterais e sem consulta externa).
+ */
+export async function getIptvCreditsBalance(): Promise<number | null> {
+  try {
+    const res = await invokeWManage<{ balance?: { current?: number } }>('POST', '/migrations/v2/validate', {
+      body: { items: [{ link: 'check-balance' }] },
+    });
+    if (typeof res?.balance?.current === 'number') {
+      return res.balance.current;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // ============================================================================
 // PERSISTÊNCIA CRIPTOGRAFADA NO SUPABASE (public.iptv_clients)
 // ============================================================================
