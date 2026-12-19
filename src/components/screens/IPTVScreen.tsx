@@ -394,7 +394,11 @@ export const IPTVScreen: React.FC = () => {
         renewal_day: new Date(newExpDate).getDate(),
         status: 'ativo',
       });
-      const waRes = await sendManualRenewalWhatsApp(extendTarget, newExpDate).catch((e) => ({
+      const periodLabel =
+        extendMode === 'months'
+          ? `${String(extendValue).padStart(2, '0')} ${extendValue === 1 ? 'mês' : 'meses'}`
+          : `${extendValue} ${extendValue === 1 ? 'dia' : 'dias'}`;
+      const waRes = await sendManualRenewalWhatsApp(extendTarget, newExpDate, periodLabel).catch((e) => ({
         sent: false,
         reason: e?.message || 'Erro OpenWA',
       }));

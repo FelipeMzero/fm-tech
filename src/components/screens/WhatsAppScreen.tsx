@@ -713,6 +713,18 @@ export const WhatsAppScreen: React.FC = () => {
                   />
                 </div>
               </div>
+              <div>
+                <label className="font-semibold block mb-1">
+                  WhatsApp do Administrador (recebe aviso quando um cliente pagar/renovar)
+                </label>
+                <input
+                  type="text"
+                  value={settings.admin_whatsapp || ''}
+                  onChange={(e) => setSettings({ ...settings, admin_whatsapp: e.target.value })}
+                  placeholder="Ex: 5593999999999"
+                  className="w-full p-2.5 rounded-xl border dark:bg-slate-800 dark:border-slate-700"
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -864,7 +876,7 @@ export const WhatsAppScreen: React.FC = () => {
       {activeTab === 'templates' && (
         <div className="space-y-4">
           <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/70 text-xs text-slate-600 dark:text-slate-300">
-            Variáveis disponíveis: <code>{'{nome}'}</code>, <code>{'{usuario}'}</code>, <code>{'{senha}'}</code>, <code>{'{plano}'}</code>, <code>{'{vencimento}'}</code>, <code>{'{link_pagamento}'}</code>
+            Variáveis disponíveis: <code>{'{nome}'}</code>, <code>{'{usuario}'}</code>, <code>{'{senha}'}</code>, <code>{'{plano}'}</code>, <code>{'{vencimento}'}</code>, <code>{'{periodo}'}</code>, <code>{'{link_pagamento}'}</code>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

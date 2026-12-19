@@ -6,13 +6,15 @@ export type WhatsAppTemplateKey =
   | 'acesso_renovado'
   | 'acesso_vencido'
   | 'aviso_3_dias'
-  | 'aviso_dia_vencimento';
+  | 'aviso_dia_vencimento'
+  | 'notificacao_admin_pagamento';
 
 export interface WhatsAppSettings {
   id?: string;
   openwa_base_url: string;
   session_id?: string | null;
   session_name: string;
+  admin_whatsapp?: string | null;
   has_api_key?: boolean;
   min_delay_sec: number;
   max_delay_sec: number;
@@ -91,6 +93,7 @@ export function renderWhatsAppTemplate(
     vencimento?: string;
     dias_restantes?: string | number;
     link_pagamento?: string;
+    periodo?: string;
   }
 ): string {
   return body
@@ -100,7 +103,8 @@ export function renderWhatsAppTemplate(
     .replace(/\{plano\}/gi, vars.plano || 'IPTV/P2P')
     .replace(/\{vencimento\}/gi, vars.vencimento || '-')
     .replace(/\{dias_restantes\}/gi, String(vars.dias_restantes ?? ''))
-    .replace(/\{link_pagamento\}/gi, vars.link_pagamento || '');
+    .replace(/\{link_pagamento\}/gi, vars.link_pagamento || '')
+    .replace(/\{periodo\}/gi, vars.periodo || '01 mês');
 }
 
 /**
@@ -183,6 +187,7 @@ export async function saveWhatsAppSettings(
     openwa_base_url: settings.openwa_base_url ?? '',
     session_id: settings.session_id ?? null,
     session_name: settings.session_name || 'fmtech-wa',
+    admin_whatsapp: settings.admin_whatsapp ?? null,
     min_delay_sec: settings.min_delay_sec ?? 20,
     max_delay_sec: settings.max_delay_sec ?? 45,
     batch_size: settings.batch_size ?? 10,
@@ -370,16 +375,14 @@ export async function generateIptvPaymentLink(
 /**
  * Dispara automaticamente a mensagem de renovação (template 'acesso_renovado')
  * via OpenWA contendo usuário, senha e nova data de vencimento, registrando em whatsapp_logs.
+ * Se 'admin_whatsapp' estiver configurado, também notifica o administrador.
  */
 export async function sendManualRenewalWhatsApp(
   client: SupabaseIptvClient,
-  newExpDateIso: string
-): Promise<{ sent: boolean; reason?: string }> {
+  newExpDateIso: string,
+  periodLabel = '01 mês'
+): Promise<{ sent: boolean; adminSent?: boolean; reason?: string }> {
   const phone = formatWhatsAppPhone(client.whatsapp);
-  if (!phone || phone.length < 10) {
-    return { sent: false, reason: 'Cliente sem WhatsApp válido cadastrado.' };
-  }
-
   const [settings, templates] = await Promise.all([
     getWhatsAppSettings().catch(() => null),
     getWhatsAppTemplates().catch(() => []),
@@ -391,56 +394,107 @@ export async function sendManualRenewalWhatsApp(
 
   const expFormatted = new Date(newExpDateIso).toLocaleDateString('pt-BR');
   const clientName = client.notes?.trim() || client.username;
-  const tpl = templates.find((t) => t.template_key === 'acesso_renovado' && t.active);
 
-  const defaultBody =
-    `Olá ${clientName}! ✅\n\n` +
-    `Seu acesso *${client.plan_name || 'IPTV/P2P'}* foi *renovado com sucesso*!\n\n` +
-    `👤 *Usuário:* ${client.username}\n` +
-    `🔑 *Senha:* ${client.password}\n` +
-    `📅 *Novo vencimento:* ${expFormatted}\n\n` +
-    `Obrigado pela confiança e bom entretenimento!`;
+  let clientSent = false;
+  let clientFailReason: string | undefined;
 
-  let messageText = tpl
-    ? renderWhatsAppTemplate(tpl.body, {
-        nome: clientName,
-        usuario: client.username,
-        senha: client.password,
-        plano: client.plan_name || 'Essencial 2 IPTV + 1 P2P',
-        vencimento: expFormatted,
-      })
-    : defaultBody;
+  if (phone && phone.length >= 10) {
+    const tpl = templates.find((t) => t.template_key === 'acesso_renovado' && t.active);
+    const defaultBody =
+      `Olá ${clientName}! ✅\n\n` +
+      `Seu acesso *${client.plan_name || 'IPTV/P2P'}* foi *renovado com sucesso*!\n\n` +
+      `👤 *Usuário:* ${client.username}\n` +
+      `🔑 *Senha:* ${client.password}\n` +
+      `📅 *Novo vencimento:* ${expFormatted}\n\n` +
+      `Obrigado pela confiança e bom entretenimento!`;
 
-  // Garante que a senha esteja sempre presente caso o template editado não tenha {senha}
-  if (tpl && !tpl.body.toLowerCase().includes('{senha}') && client.password) {
-    messageText += `\n🔑 *Senha:* ${client.password}`;
+    let messageText = tpl
+      ? renderWhatsAppTemplate(tpl.body, {
+          nome: clientName,
+          usuario: client.username,
+          senha: client.password,
+          plano: client.plan_name || 'Essencial 2 IPTV + 1 P2P',
+          vencimento: expFormatted,
+          periodo: periodLabel,
+        })
+      : defaultBody;
+
+    if (tpl && !tpl.body.toLowerCase().includes('{senha}') && client.password) {
+      messageText += `\n🔑 *Senha:* ${client.password}`;
+    }
+
+    const logEntry = await createWhatsAppLog({
+      iptv_client_id: client.id,
+      client_name: clientName,
+      phone,
+      template_key: 'acesso_renovado',
+      message_text: messageText,
+      image_url: tpl?.image_url || null,
+      status: 'queued',
+      attempt_count: 1,
+    });
+
+    try {
+      await sendOpenWAMessage(settings.session_id, phone, messageText, tpl?.image_url);
+      await updateWhatsAppLog(logEntry.id, {
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+        error_message: null,
+      });
+      clientSent = true;
+    } catch (err: any) {
+      clientFailReason = err?.message || 'Erro ao enviar via OpenWA';
+      await updateWhatsAppLog(logEntry.id, {
+        status: 'failed',
+        error_message: clientFailReason,
+      });
+    }
+  } else {
+    clientFailReason = 'Cliente sem WhatsApp válido cadastrado.';
   }
 
-  const logEntry = await createWhatsAppLog({
-    iptv_client_id: client.id,
-    client_name: clientName,
-    phone,
-    template_key: 'acesso_renovado',
-    message_text: messageText,
-    image_url: tpl?.image_url || null,
-    status: 'queued',
-    attempt_count: 1,
-  });
+  // Notificação ao Administrador (se admin_whatsapp estiver configurado)
+  let adminSent = false;
+  const adminPhone = formatWhatsAppPhone(settings.admin_whatsapp);
+  if (adminPhone && adminPhone.length >= 10) {
+    const adminTpl = templates.find((t) => t.template_key === 'notificacao_admin_pagamento' && t.active);
+    const adminText = adminTpl
+      ? renderWhatsAppTemplate(adminTpl.body, {
+          nome: clientName,
+          usuario: client.username,
+          senha: client.password,
+          plano: client.plan_name || 'Essencial 2 IPTV + 1 P2P',
+          vencimento: expFormatted,
+          periodo: periodLabel,
+        })
+      : `💰 *Pagamento / Renovação Confirmada!*\n\nO cliente *${clientName}* (\`${client.username}\`) pagou *${periodLabel}* no plano *${client.plan_name || 'IPTV/P2P'}*.\n📅 *Novo vencimento:* ${expFormatted}`;
 
-  try {
-    await sendOpenWAMessage(settings.session_id, phone, messageText, tpl?.image_url);
-    await updateWhatsAppLog(logEntry.id, {
-      status: 'sent',
-      sent_at: new Date().toISOString(),
-      error_message: null,
+    const adminLog = await createWhatsAppLog({
+      iptv_client_id: client.id,
+      client_name: `[ADMIN] ${clientName}`,
+      phone: adminPhone,
+      template_key: 'notificacao_admin_pagamento',
+      message_text: adminText,
+      image_url: adminTpl?.image_url || null,
+      status: 'queued',
+      attempt_count: 1,
     });
-    return { sent: true };
-  } catch (err: any) {
-    const reason = err?.message || 'Erro ao enviar via OpenWA';
-    await updateWhatsAppLog(logEntry.id, {
-      status: 'failed',
-      error_message: reason,
-    });
-    return { sent: false, reason };
+
+    try {
+      await sendOpenWAMessage(settings.session_id, adminPhone, adminText, adminTpl?.image_url);
+      await updateWhatsAppLog(adminLog.id, {
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+        error_message: null,
+      });
+      adminSent = true;
+    } catch (err: any) {
+      await updateWhatsAppLog(adminLog.id, {
+        status: 'failed',
+        error_message: err?.message || 'Erro ao notificar administrador',
+      });
+    }
   }
+
+  return { sent: clientSent, adminSent, reason: clientFailReason };
 }
