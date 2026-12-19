@@ -21,6 +21,7 @@ import {
   KeyRound,
   CreditCard,
   Tv,
+  MessageSquare,
   X
 } from 'lucide-react';
 
@@ -58,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'products', label: 'Peças & Estoque', icon: Package, badge: lowStockCount > 0 ? lowStockCount : null, badgeColor: 'bg-amber-500 text-white', alertIcon: lowStockCount > 0 },
     { id: 'licenses', label: 'Licenças Digitais', icon: KeyRound, badge: availableLicensesCount > 0 ? availableLicensesCount : null, badgeColor: 'bg-emerald-600 text-white' },
     { id: 'iptv', label: 'Painel IPTV / P2P', icon: Tv, sub: 'WManage / WWPanel' },
+    { id: 'whatsapp', label: 'WhatsApp (OpenWA)', icon: MessageSquare, sub: 'Disparos & QR Code' },
     { id: 'services', label: 'Catálogo de Serviços', icon: ClipboardList },
     { id: 'financial', label: 'Financeiro & Recibos', icon: DollarSign },
     { id: 'mercadopago', label: 'Mercado Pago', icon: CreditCard, sub: 'Checkout Pro & Pix' },

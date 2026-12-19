@@ -1,0 +1,368 @@
+import { getSupabaseClient } from './supabaseClient';
+import { SupabaseIptvClient } from './iptvApi';
+
+export type WhatsAppTemplateKey =
+  | 'teste_gerado'
+  | 'acesso_renovado'
+  | 'acesso_vencido'
+  | 'aviso_3_dias'
+  | 'aviso_dia_vencimento';
+
+export interface WhatsAppSettings {
+  id?: string;
+  openwa_base_url: string;
+  session_id?: string | null;
+  session_name: string;
+  has_api_key?: boolean;
+  min_delay_sec: number;
+  max_delay_sec: number;
+  batch_size: number;
+  batch_pause_sec: number;
+  daily_limit: number;
+  plan_prices: Record<string, number>;
+  updated_at?: string;
+}
+
+export interface WhatsAppTemplate {
+  id: string;
+  template_key: WhatsAppTemplateKey;
+  title: string;
+  body: string;
+  image_url?: string | null;
+  active: boolean;
+  updated_at?: string;
+}
+
+export interface WhatsAppLog {
+  id: string;
+  iptv_client_id?: string | null;
+  client_name?: string | null;
+  phone: string;
+  template_key: WhatsAppTemplateKey | string;
+  message_text: string;
+  image_url?: string | null;
+  payment_url?: string | null;
+  status: 'queued' | 'sent' | 'failed';
+  error_message?: string | null;
+  attempt_count: number;
+  sent_at?: string | null;
+  created_at: string;
+}
+
+export interface QueueCandidate {
+  client: SupabaseIptvClient;
+  templateKey: 'aviso_3_dias' | 'aviso_dia_vencimento';
+  daysRemaining: number;
+  phone: string;
+}
+
+export function formatWhatsAppPhone(rawPhone?: string | null): string {
+  const digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length >= 10 && digits.length <= 11 && !digits.startsWith('55')) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+export function toOpenWAChatId(rawPhone?: string | null): string {
+  const phone = formatWhatsAppPhone(rawPhone);
+  return phone ? `${phone}@c.us` : '';
+}
+
+export function getCalendarDaysUntil(expDate?: string | null): number | null {
+  if (!expDate) return null;
+  const target = new Date(expDate);
+  if (Number.isNaN(target.getTime())) return null;
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  return Math.round((startOfTarget - startOfToday) / (1000 * 60 * 60 * 24));
+}
+
+export function renderWhatsAppTemplate(
+  body: string,
+  vars: {
+    nome?: string;
+    usuario?: string;
+    senha?: string;
+    plano?: string;
+    vencimento?: string;
+    dias_restantes?: string | number;
+    link_pagamento?: string;
+  }
+): string {
+  return body
+    .replace(/\{nome\}/gi, vars.nome || 'Cliente')
+    .replace(/\{usuario\}/gi, vars.usuario || '-')
+    .replace(/\{senha\}/gi, vars.senha || '-')
+    .replace(/\{plano\}/gi, vars.plano || 'IPTV/P2P')
+    .replace(/\{vencimento\}/gi, vars.vencimento || '-')
+    .replace(/\{dias_restantes\}/gi, String(vars.dias_restantes ?? ''))
+    .replace(/\{link_pagamento\}/gi, vars.link_pagamento || '');
+}
+
+/**
+ * Filtra clientes elegíveis para disparo automático/fila:
+ * - APENAS 3 dias antes do vencimento (days === 3) ou no dia do vencimento (days === 0)
+ * - NUNCA envia na fila automática para clientes já vencidos (days < 0) ou bloqueados
+ * - Ignora clientes que já receberam com sucesso hoje o mesmo template
+ */
+export function getEligibleWhatsAppQueue(
+  clients: SupabaseIptvClient[],
+  logs: WhatsAppLog[]
+): QueueCandidate[] {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const sentTodaySet = new Set(
+    logs
+      .filter((l) => l.status === 'sent' && l.created_at?.slice(0, 10) === todayStr)
+      .map((l) => `${l.iptv_client_id || l.phone}::${l.template_key}`)
+  );
+
+  const candidates: QueueCandidate[] = [];
+
+  for (const client of clients) {
+    if (client.is_trial || client.status === 'bloqueado' || client.status === 'expirado') continue;
+    const phone = formatWhatsAppPhone(client.whatsapp);
+    if (!phone || phone.length < 12) continue;
+
+    const days = getCalendarDaysUntil(client.exp_date);
+    if (days !== 3 && days !== 0) continue; // Regra estrita: apenas 3 dias antes ou no dia; nunca vencidos
+
+    const templateKey: 'aviso_3_dias' | 'aviso_dia_vencimento' =
+      days === 3 ? 'aviso_3_dias' : 'aviso_dia_vencimento';
+
+    if (
+      sentTodaySet.has(`${client.id}::${templateKey}`) ||
+      sentTodaySet.has(`${phone}::${templateKey}`)
+    ) {
+      continue;
+    }
+
+    candidates.push({
+      client,
+      templateKey,
+      daysRemaining: days,
+      phone,
+    });
+  }
+
+  // Prioriza quem vence hoje (0) e depois 3 dias
+  return candidates.sort((a, b) => a.daysRemaining - b.daysRemaining);
+}
+
+// ============================================================================
+// SUPABASE CRUD (Settings, Templates, Logs)
+// ============================================================================
+
+export async function getWhatsAppSettings(): Promise<WhatsAppSettings> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb.rpc('get_whatsapp_settings_secure');
+  if (error) throw new Error(error.message);
+  if (data) return data as WhatsAppSettings;
+  return {
+    openwa_base_url: '',
+    session_id: null,
+    session_name: 'fmtech-wa',
+    has_api_key: false,
+    min_delay_sec: 20,
+    max_delay_sec: 45,
+    batch_size: 10,
+    batch_pause_sec: 180,
+    daily_limit: 80,
+    plan_prices: { '2': 35, '5': 45, '10': 30, '11': 50 },
+  };
+}
+
+export async function saveWhatsAppSettings(
+  settings: Partial<WhatsAppSettings> & { api_key?: string }
+): Promise<void> {
+  const sb = getSupabaseClient();
+  const payload: Record<string, any> = {
+    openwa_base_url: settings.openwa_base_url ?? '',
+    session_id: settings.session_id ?? null,
+    session_name: settings.session_name || 'fmtech-wa',
+    min_delay_sec: settings.min_delay_sec ?? 20,
+    max_delay_sec: settings.max_delay_sec ?? 45,
+    batch_size: settings.batch_size ?? 10,
+    batch_pause_sec: settings.batch_pause_sec ?? 180,
+    daily_limit: settings.daily_limit ?? 80,
+    plan_prices: settings.plan_prices ?? { '2': 35, '5': 45, '10': 30, '11': 50 },
+  };
+  if (settings.api_key && settings.api_key.trim()) {
+    payload.api_key = settings.api_key.trim();
+  }
+
+  if (settings.id) {
+    const { error } = await sb.from('whatsapp_settings').update(payload).eq('id', settings.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await sb.from('whatsapp_settings').insert(payload);
+    if (error) throw new Error(error.message);
+  }
+}
+
+export async function getWhatsAppTemplates(): Promise<WhatsAppTemplate[]> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb
+    .from('whatsapp_templates')
+    .select('*')
+    .order('created_at', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data || []) as WhatsAppTemplate[];
+}
+
+export async function saveWhatsAppTemplate(
+  id: string,
+  patch: Partial<Pick<WhatsAppTemplate, 'title' | 'body' | 'image_url' | 'active'>>
+): Promise<void> {
+  const sb = getSupabaseClient();
+  const { error } = await sb
+    .from('whatsapp_templates')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function getWhatsAppLogs(limit = 150): Promise<WhatsAppLog[]> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb
+    .from('whatsapp_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data || []) as WhatsAppLog[];
+}
+
+export async function createWhatsAppLog(entry: Omit<WhatsAppLog, 'id' | 'created_at'>): Promise<WhatsAppLog> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb
+    .from('whatsapp_logs')
+    .insert(entry)
+    .select()
+    .single();
+  if (error) throw new Error(error.message);
+  return data as WhatsAppLog;
+}
+
+export async function updateWhatsAppLog(id: string, patch: Partial<WhatsAppLog>): Promise<void> {
+  const sb = getSupabaseClient();
+  const { error } = await sb.from('whatsapp_logs').update(patch).eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+// ============================================================================
+// PROXY OPENWA VIA SUPABASE EDGE FUNCTION
+// ============================================================================
+
+async function invokeOpenWA<T = any>(
+  method: 'GET' | 'POST' | 'DELETE',
+  path: string,
+  body?: any
+): Promise<T> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb.functions.invoke('openwa-proxy', {
+    body: { method, path, body },
+  });
+  if (error) throw new Error(error.message || 'Erro ao conectar na Edge Function openwa-proxy.');
+  if (data && typeof data === 'object' && 'error' in data && !('id' in data) && !('sessionId' in data)) {
+    throw new Error(String((data as any).message || (data as any).error || 'Erro no servidor OpenWA'));
+  }
+  return data as T;
+}
+
+export async function createOpenWASession(name: string): Promise<{ sessionId: string; [k: string]: any }> {
+  const res = await invokeOpenWA('POST', '/api/sessions', { name });
+  return { sessionId: res.sessionId || res.id || res.data?.sessionId, ...res };
+}
+
+export async function startOpenWASession(sessionId: string): Promise<any> {
+  return invokeOpenWA('POST', `/api/sessions/${sessionId}/start`, {});
+}
+
+export async function getOpenWASessionStatus(sessionId: string): Promise<any> {
+  return invokeOpenWA('GET', `/api/sessions/${sessionId}`);
+}
+
+export async function getOpenWAQrCode(sessionId: string): Promise<{ qr?: string; qrCode?: string; base64?: string; [k: string]: any }> {
+  return invokeOpenWA('GET', `/api/sessions/${sessionId}/qr`);
+}
+
+export async function deleteOpenWASession(sessionId: string): Promise<any> {
+  return invokeOpenWA('DELETE', `/api/sessions/${sessionId}`);
+}
+
+export async function sendOpenWAMessage(
+  sessionId: string,
+  phone: string,
+  text: string,
+  imageUrl?: string | null
+): Promise<any> {
+  const chatId = toOpenWAChatId(phone);
+  if (!chatId) throw new Error('Número de WhatsApp inválido.');
+
+  if (imageUrl && imageUrl.trim()) {
+    return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-image`, {
+      chatId,
+      image: imageUrl.trim(),
+      url: imageUrl.trim(),
+      caption: text,
+    });
+  }
+
+  return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-text`, {
+    chatId,
+    text,
+  });
+}
+
+// ============================================================================
+// GERADOR DE LINK MERCADO PAGO PARA RENOVAÇÃO IPTV
+// ============================================================================
+
+export async function generateIptvPaymentLink(
+  client: SupabaseIptvClient,
+  planPrices: Record<string, number>
+): Promise<string> {
+  const planIdKey = String(client.plan_id || 2);
+  const amount = Number(planPrices[planIdKey] ?? 35);
+  const baseUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
+
+  try {
+    const sb = getSupabaseClient();
+    const { data, error } = await sb.functions.invoke('mercadopago-checkout', {
+      body: {
+        action: 'create_preference',
+        payload: {
+          items: [
+            {
+              id: `iptv-${client.username}`,
+              title: `Renovação ${client.plan_name || 'IPTV/P2P'} - ${client.username}`,
+              description: `Renovação mensal de acesso IPTV/P2P (${client.notes || client.username})`,
+              quantity: 1,
+              currency_id: 'BRL',
+              unit_price: parseFloat(amount.toFixed(2)),
+            },
+          ],
+          external_reference: `iptv_${client.id}_ext_${client.external_id || 0}`,
+          statement_descriptor: 'FM TECH IPTV',
+          back_urls: {
+            success: `${baseUrl}/#/`,
+            pending: `${baseUrl}/#/`,
+            failure: `${baseUrl}/#/`,
+          },
+          auto_return: 'approved',
+        },
+      },
+    });
+    if (!error && data?.success && data?.init_point) {
+      return data.init_point;
+    }
+  } catch {
+    // Fallback amigável caso mercadopago-checkout ainda não esteja publicado
+  }
+
+  return `${baseUrl}/#/pagar-iptv?u=${encodeURIComponent(client.username)}&v=${amount.toFixed(2)}`;
+}
