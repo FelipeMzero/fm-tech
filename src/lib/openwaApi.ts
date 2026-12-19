@@ -199,8 +199,19 @@ export async function saveWhatsAppSettings(
     payload.api_key = settings.api_key.trim();
   }
 
-  if (settings.id) {
-    const { error } = await sb.from('whatsapp_settings').update(payload).eq('id', settings.id);
+  let targetId = settings.id;
+  if (!targetId) {
+    const { data: existing } = await sb
+      .from('whatsapp_settings')
+      .select('id')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    targetId = existing?.id;
+  }
+
+  if (targetId) {
+    const { error } = await sb.from('whatsapp_settings').update(payload).eq('id', targetId);
     if (error) throw new Error(error.message);
   } else {
     const { error } = await sb.from('whatsapp_settings').insert(payload);
