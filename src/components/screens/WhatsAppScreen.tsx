@@ -60,6 +60,7 @@ export const WhatsAppScreen: React.FC = () => {
     openwa_base_url: '',
     session_id: null,
     session_name: 'fmtech-wa',
+    admin_whatsapp: '5592994116856',
     has_api_key: false,
     min_delay_sec: 20,
     max_delay_sec: 45,
@@ -77,6 +78,8 @@ export const WhatsAppScreen: React.FC = () => {
   const [sessionStatus, setSessionStatus] = useState<string>('desconhecido');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [connectingWa, setConnectingWa] = useState<boolean>(false);
+  const [testPhone, setTestPhone] = useState<string>('5592994116856');
+  const [sendingTestMsg, setSendingTestMsg] = useState<boolean>(false);
 
   // Estado Motor Anti-Ban
   const [isDispatching, setIsDispatching] = useState<boolean>(false);
@@ -113,7 +116,10 @@ export const WhatsAppScreen: React.FC = () => {
         getWhatsAppLogs(200).catch(() => []),
         listIptvClientsFromSupabase().catch(() => []),
       ]);
-      if (st) setSettings(st);
+      if (st) {
+        setSettings(st);
+        if (st.admin_whatsapp) setTestPhone(st.admin_whatsapp);
+      }
       setTemplates(tpls);
       setLogs(lgs);
       setIptvClients(clients);
@@ -256,6 +262,44 @@ export const WhatsAppScreen: React.FC = () => {
       setErrorMsg(err?.message || 'Erro ao desconectar sessão.');
     } finally {
       setConnectingWa(false);
+    }
+  };
+
+  const handleSendTestMessage = async () => {
+    if (!settings.session_id) {
+      setErrorMsg('Conecte sua sessão OpenWA e escaneie o QR Code antes de testar o envio.');
+      return;
+    }
+    const target = (testPhone || settings.admin_whatsapp || '5592994116856').replace(/\D/g, '');
+    if (target.length < 10) {
+      setErrorMsg('Informe um número de WhatsApp válido com DDI + DDD.');
+      return;
+    }
+    setSendingTestMsg(true);
+    setErrorMsg('');
+    const testText = `✅ *Teste FM Tech + OpenWA*\n\nConexão ativa com sucesso em ${new Date().toLocaleString('pt-BR')}!\nSite: https://felipemzero.github.io/fm-tech/`;
+    try {
+      const log = await createWhatsAppLog({
+        iptv_client_id: null,
+        client_name: '[TESTE DE CONEXÃO]',
+        phone: target,
+        template_key: 'teste_conexao',
+        message_text: testText,
+        status: 'queued',
+        attempt_count: 1,
+      });
+      await sendOpenWAMessage(settings.session_id, target, testText);
+      await updateWhatsAppLog(log.id, {
+        status: 'sent',
+        sent_at: new Date().toISOString(),
+        error_message: null,
+      });
+      notifySuccess(`Mensagem de teste enviada para ${target}!`);
+      await loadAllData();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Falha ao enviar mensagem de teste via OpenWA.');
+    } finally {
+      setSendingTestMsg(false);
     }
   };
 
@@ -764,6 +808,31 @@ export const WhatsAppScreen: React.FC = () => {
                 <img src={qrDataUrl} alt="QR Code OpenWA" className="w-56 h-56 object-contain" />
               </div>
             )}
+
+            {/* Teste rápido de envio */}
+            <div className="border-t dark:border-slate-800 pt-4 space-y-2">
+              <label className="font-semibold block text-slate-700 dark:text-slate-300">
+                Enviar Mensagem de Teste (validar conexão após ler o QR Code)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="5592994116856"
+                  className="flex-1 p-2 rounded-xl border dark:bg-slate-800 dark:border-slate-700 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleSendTestMessage}
+                  disabled={sendingTestMsg}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold flex items-center gap-1.5 shrink-0"
+                >
+                  {sendingTestMsg ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  Enviar Teste
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Card Anti-Ban & Preços dos Planos */}
