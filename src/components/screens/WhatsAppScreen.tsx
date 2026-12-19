@@ -45,6 +45,7 @@ import {
   getOpenWAQrCode,
   requestOpenWAPairingCode,
   deleteOpenWASession,
+  forceKillOpenWASession,
   sendOpenWAMessage,
 } from '../../lib/openwaApi';
 
@@ -329,14 +330,52 @@ export const WhatsAppScreen: React.FC = () => {
     if (!window.confirm('Desconectar e remover esta sessão OpenWA?')) return;
     setConnectingWa(true);
     try {
+      await forceKillOpenWASession(settings.session_id).catch(() => {});
       await deleteOpenWASession(settings.session_id).catch(() => {});
       await saveWhatsAppSettings({ ...settings, session_id: null });
       setSettings((prev) => ({ ...prev, session_id: null }));
       setSessionStatus('desconectado');
       setQrDataUrl('');
+      setQrPollingMsg('');
       notifySuccess('Sessão OpenWA removida.');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erro ao desconectar sessão.');
+    } finally {
+      setConnectingWa(false);
+    }
+  };
+
+  /**
+   * Encerra qualquer sessão travada no Render e cria uma sessão limpa com novo QR Code.
+   */
+  const handleForceNewQR = async () => {
+    setConnectingWa(true);
+    setErrorMsg('');
+    setQrDataUrl('');
+    setPairingCode('');
+    setQrPollingMsg('Reiniciando sessão para gerar um QR Code limpo...');
+    try {
+      await saveWhatsAppSettings({
+        ...settings,
+        ...(apiKeyInput.trim() ? { api_key: apiKeyInput.trim() } : {}),
+      });
+      setApiKeyInput('');
+
+      if (settings.session_id) {
+        await forceKillOpenWASession(settings.session_id).catch(() => {});
+        await deleteOpenWASession(settings.session_id).catch(() => {});
+        await saveWhatsAppSettings({ ...settings, session_id: null });
+        setSettings((prev) => ({ ...prev, session_id: null }));
+      }
+
+      const { sessionId: newSid } = await ensureOpenWASession({ ...settings, session_id: null });
+      setSettings((prev) => ({ ...prev, session_id: newSid }));
+
+      await startOpenWASession(newSid).catch(() => {});
+      await pollQrUntilReady(newSid);
+    } catch (err: any) {
+      setQrPollingMsg('');
+      setErrorMsg(err?.message || 'Erro ao gerar novo QR Code.');
     } finally {
       setConnectingWa(false);
     }
@@ -866,6 +905,15 @@ export const WhatsAppScreen: React.FC = () => {
                     className="px-3 py-2 rounded-xl border dark:border-slate-700 font-semibold flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Atualizar Status/QR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleForceNewQR}
+                    disabled={connectingWa}
+                    className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold flex items-center gap-1.5"
+                    title="Encerra sessão travada e gera um novo QR Code limpo"
+                  >
+                    <QrCode className="w-3.5 h-3.5" /> Gerar Novo QR
                   </button>
                   <button
                     type="button"

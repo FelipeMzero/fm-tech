@@ -385,6 +385,10 @@ export async function deleteOpenWASession(sessionId: string): Promise<any> {
   return invokeOpenWA('DELETE', `/api/sessions/${sessionId}`);
 }
 
+export async function forceKillOpenWASession(sessionId: string): Promise<any> {
+  return invokeOpenWA('POST', `/api/sessions/${sessionId}/force-kill`, {});
+}
+
 export async function sendOpenWAMessage(
   sessionId: string,
   phone: string,

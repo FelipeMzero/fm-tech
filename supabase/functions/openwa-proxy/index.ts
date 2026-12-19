@@ -11,7 +11,7 @@ const corsHeaders = {
 
 const ALLOWED_METHODS = new Set(["GET", "POST", "DELETE"]);
 const ALLOWED_PATH_REGEX =
-  /^\/api\/sessions(\/([a-zA-Z0-9_-]+(\/(start|qr|status|pairing-code|messages\/send-text|messages\/send-image|messages\/send-media))?)?)?$/;
+  /^\/api\/sessions(\/([a-zA-Z0-9_-]+(\/(start|stop|force-kill|qr|status|pairing-code|messages\/send-text|messages\/send-image|messages\/send-media))?)?)?$/;
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
