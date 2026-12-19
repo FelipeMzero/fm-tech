@@ -50,6 +50,7 @@ import {
   getIptvAppActivations,
   getIptvCreditsBalance,
 } from '../../lib/iptvApi';
+import { sendManualRenewalWhatsApp } from '../../lib/openwaApi';
 
 type FilterTab = 'queue' | 'expiring3d' | 'expired' | 'active' | 'all' | 'trials';
 
@@ -393,8 +394,16 @@ export const IPTVScreen: React.FC = () => {
         renewal_day: new Date(newExpDate).getDate(),
         status: 'ativo',
       });
+      const waRes = await sendManualRenewalWhatsApp(extendTarget, newExpDate).catch((e) => ({
+        sent: false,
+        reason: e?.message || 'Erro OpenWA',
+      }));
       setExtendTarget(null);
-      notifySuccess(`Validade de ${extendTarget.username} estendida e salva no Supabase!`);
+      notifySuccess(
+        waRes.sent
+          ? `Validade de ${extendTarget.username} estendida e confirmação enviada no WhatsApp!`
+          : `Validade de ${extendTarget.username} estendida! (WhatsApp não enviado: ${waRes.reason})`
+      );
       await fetchFromSupabase();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Erro ao estender cliente.');

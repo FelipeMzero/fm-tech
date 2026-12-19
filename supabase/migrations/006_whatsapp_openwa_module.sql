@@ -77,7 +77,7 @@ INSERT INTO public.whatsapp_templates (template_key, title, body, image_url, act
 (
     'acesso_renovado',
     'Acesso Renovado com Sucesso',
-    E'Olá {nome}! ✅\n\nSeu acesso *{plano}* foi *renovado com sucesso*!\n\n👤 *Usuário:* {usuario}\n📅 *Novo vencimento:* {vencimento}\n\nObrigado pela confiança e bom entretenimento!',
+    E'Olá {nome}! ✅\n\nSeu acesso *{plano}* foi *renovado com sucesso*!\n\n👤 *Usuário:* {usuario}\n🔑 *Senha:* {senha}\n📅 *Novo vencimento:* {vencimento}\n\nObrigado pela confiança e bom entretenimento!',
     NULL,
     true
 ),
