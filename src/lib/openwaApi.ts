@@ -271,7 +271,19 @@ async function invokeOpenWA<T = any>(
   const { data, error } = await sb.functions.invoke('openwa-proxy', {
     body: { method, path, body },
   });
-  if (error) throw new Error(error.message || 'Erro ao conectar na Edge Function openwa-proxy.');
+  if (error) {
+    let detail = error.message || 'Erro ao conectar na Edge Function openwa-proxy.';
+    try {
+      const ctx = (error as any).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const errBody = await ctx.json();
+        if (errBody?.error || errBody?.message) {
+          detail = String(errBody.error || errBody.message);
+        }
+      }
+    } catch {}
+    throw new Error(detail);
+  }
   if (data && typeof data === 'object' && 'error' in data && !('id' in data) && !('sessionId' in data)) {
     throw new Error(String((data as any).message || (data as any).error || 'Erro no servidor OpenWA'));
   }

@@ -745,13 +745,13 @@ export const WhatsAppScreen: React.FC = () => {
                 </div>
                 <div>
                   <label className="font-semibold block mb-1">
-                    X-API-Key {settings.has_api_key ? '(Salva e Criptografada)' : ''}
+                    X-API-Key (opcional) {settings.has_api_key ? '— Salva' : ''}
                   </label>
                   <input
                     type="password"
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder={settings.has_api_key ? '•••••••• (manter atual)' : 'Cole sua X-API-Key'}
+                    placeholder={settings.has_api_key ? '•••••••• (manter atual)' : 'Opcional (deixe vazio se não usar)'}
                     className="w-full p-2.5 rounded-xl border dark:bg-slate-800 dark:border-slate-700"
                   />
                 </div>
