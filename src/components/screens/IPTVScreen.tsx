@@ -19,6 +19,7 @@ import {
   AlertTriangle,
   CloudDownload,
   Coins,
+  Send,
 } from 'lucide-react';
 import {
   ENUM_PLANS,
@@ -50,7 +51,7 @@ import {
   getIptvAppActivations,
   getIptvCreditsBalance,
 } from '../../lib/iptvApi';
-import { sendManualRenewalWhatsApp } from '../../lib/openwaApi';
+import { sendManualRenewalWhatsApp, sendRenewalRequestWhatsApp } from '../../lib/openwaApi';
 
 type FilterTab = 'queue' | 'expiring3d' | 'expired' | 'active' | 'all' | 'trials';
 
@@ -75,6 +76,7 @@ export const IPTVScreen: React.FC = () => {
   const [creditsBalance, setCreditsBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [syncingWManage, setSyncingWManage] = useState<boolean>(false);
+  const [requestingRenewalId, setRequestingRenewalId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
   const [filterTab, setFilterTab] = useState<FilterTab>('queue');
@@ -286,6 +288,23 @@ export const IPTVScreen: React.FC = () => {
     );
     const url = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
     window.open(url, '_blank');
+  };
+
+  const handleSendRenewalRequest = async (item: SupabaseIptvClient) => {
+    setRequestingRenewalId(item.id);
+    setErrorMsg('');
+    try {
+      const res = await sendRenewalRequestWhatsApp(item);
+      if (res.sent) {
+        notifySuccess(`Solicitação de renovação enviada via OpenWA para ${item.notes?.trim() || item.username}!`);
+      } else {
+        setErrorMsg(res.reason || 'Não foi possível enviar a solicitação de renovação.');
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao enviar solicitação de renovação.');
+    } finally {
+      setRequestingRenewalId(null);
+    }
   };
 
   const handleCreateClient = async (e: React.FormEvent) => {
@@ -868,6 +887,19 @@ export const IPTVScreen: React.FC = () => {
                               Ativar
                             </button>
                           )}
+                          <button
+                            onClick={() => handleSendRenewalRequest(item)}
+                            disabled={requestingRenewalId === item.id}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-60"
+                            title="Enviar solicitação de renovação via OpenWA (template + link)"
+                          >
+                            {requestingRenewalId === item.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Send className="w-3 h-3" />
+                            )}
+                            Solicitar Renovação
+                          </button>
                           <button
                             onClick={() => setExtendTarget(item)}
                             className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
