@@ -390,28 +390,75 @@ export async function forceKillOpenWASession(sessionId: string): Promise<any> {
   return invokeOpenWA('POST', `/api/sessions/${sessionId}/force-kill`, {});
 }
 
+export async function checkOpenWANumber(
+  sessionId: string,
+  phone: string
+): Promise<{ exists: boolean; whatsappId: string | null } | null> {
+  const digits = formatWhatsAppPhone(phone);
+  if (!digits) return null;
+  try {
+    const res = await invokeOpenWA<{ exists?: boolean; whatsappId?: string | null }>(
+      'GET',
+      `/api/sessions/${sessionId}/contacts/check/${digits}`
+    );
+    if (typeof res?.exists === 'boolean') {
+      return { exists: res.exists, whatsappId: res.whatsappId || null };
+    }
+  } catch {
+    // Proxy antigo sem rota contacts/check: ignora e usa fallback
+  }
+  return null;
+}
+
 export async function sendOpenWAMessage(
   sessionId: string,
   phone: string,
   text: string,
   imageUrl?: string | null
 ): Promise<any> {
-  const chatId = toOpenWAChatId(phone);
+  const digits = formatWhatsAppPhone(phone);
+  let chatId = toOpenWAChatId(digits);
   if (!chatId) throw new Error('Número de WhatsApp inválido.');
 
-  if (imageUrl && imageUrl.trim()) {
-    return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-image`, {
-      chatId,
-      image: imageUrl.trim(),
-      url: imageUrl.trim(),
-      caption: text,
-    });
+  // Resolve o JID real no WhatsApp (ex.: 12 vs 13 dígitos no Brasil)
+  const checked = await checkOpenWANumber(sessionId, digits);
+  if (checked) {
+    if (!checked.exists || !checked.whatsappId) {
+      throw new Error(`O número ${digits} não possui WhatsApp ativo (não registrado).`);
+    }
+    chatId = checked.whatsappId;
   }
 
-  return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-text`, {
-    chatId,
-    text,
-  });
+  const sendToChat = async (targetChatId: string) => {
+    if (imageUrl && imageUrl.trim()) {
+      return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-image`, {
+        chatId: targetChatId,
+        image: imageUrl.trim(),
+        url: imageUrl.trim(),
+        caption: text,
+      });
+    }
+    return invokeOpenWA('POST', `/api/sessions/${sessionId}/messages/send-text`, {
+      chatId: targetChatId,
+      text,
+    });
+  };
+
+  try {
+    return await sendToChat(chatId);
+  } catch (err: any) {
+    // Fallback para números brasileiros com 9º dígito caso o check não tenha rodado
+    const isBr13 = /^55\d{2}9\d{8}$/.test(digits);
+    if (!checked && isBr13 && String(err?.message || '').includes('400')) {
+      const br12 = `${digits.slice(0, 4)}${digits.slice(5)}@c.us`;
+      try {
+        return await sendToChat(br12);
+      } catch {
+        throw new Error(`Não foi possível enviar para ${digits} (verifique se o número possui WhatsApp ativo).`);
+      }
+    }
+    throw err;
+  }
 }
 
 // ============================================================================
