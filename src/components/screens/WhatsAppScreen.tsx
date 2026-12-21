@@ -40,6 +40,7 @@ import {
   renderWhatsAppTemplate,
   generateIptvPaymentLink,
   ensureOpenWASession,
+  listOpenWASessions,
   startOpenWASession,
   getOpenWASessionStatus,
   getOpenWAQrCode,
@@ -86,6 +87,8 @@ export const WhatsAppScreen: React.FC = () => {
   const [connectingWa, setConnectingWa] = useState<boolean>(false);
   const [testPhone, setTestPhone] = useState<string>('5592994116856');
   const [sendingTestMsg, setSendingTestMsg] = useState<boolean>(false);
+  const [dockerSessions, setDockerSessions] = useState<Array<{ id?: string; sessionId?: string; name?: string; status?: string; phone?: string }>>([]);
+  const [loadingSessions, setLoadingSessions] = useState<boolean>(false);
 
   // Estado Motor Anti-Ban
   const [isDispatching, setIsDispatching] = useState<boolean>(false);
@@ -125,6 +128,14 @@ export const WhatsAppScreen: React.FC = () => {
       if (st) {
         setSettings(st);
         if (st.admin_whatsapp) setTestPhone(st.admin_whatsapp);
+        if (st.openwa_base_url && st.session_id) {
+          getOpenWASessionStatus(st.session_id)
+            .then((res) => {
+              const statusVal = String(res?.status || res?.state || '');
+              if (statusVal) setSessionStatus(statusVal);
+            })
+            .catch(() => {});
+        }
       }
       setTemplates(tpls);
       setLogs(lgs);
@@ -225,6 +236,48 @@ export const WhatsAppScreen: React.FC = () => {
       setQrPollingMsg('Demorou além do esperado. Clique em "Atualizar Status/QR" ou tente "Gerar Código".');
     } else {
       setQrPollingMsg('QR Code exibido. Após escanear no celular, clique em "Atualizar Status/QR".');
+    }
+  };
+
+  const handleFetchDockerSessions = async () => {
+    setLoadingSessions(true);
+    setErrorMsg('');
+    try {
+      await saveWhatsAppSettings({
+        ...settings,
+        ...(apiKeyInput.trim() ? { api_key: apiKeyInput.trim() } : {}),
+      });
+      setApiKeyInput('');
+      const list = await listOpenWASessions();
+      setDockerSessions(list as any[]);
+      if (list.length === 0) {
+        notifySuccess('Nenhuma instância encontrada no Docker OpenWA.');
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao listar instâncias do OpenWA.');
+    } finally {
+      setLoadingSessions(false);
+    }
+  };
+
+  const handleSelectDockerSession = async (sess: { id?: string; sessionId?: string; name?: string; status?: string }) => {
+    const sid = sess.id || sess.sessionId || '';
+    const sname = sess.name || settings.session_name || 'fmtech-wa';
+    if (!sid) return;
+    setConnectingWa(true);
+    setErrorMsg('');
+    try {
+      const updated = { ...settings, session_id: sid, session_name: sname };
+      await saveWhatsAppSettings(updated);
+      setSettings(updated);
+      setSessionStatus(String(sess.status || 'ready'));
+      setQrDataUrl('');
+      setQrPollingMsg('');
+      notifySuccess(`Instância "${sname}" selecionada e vinculada para disparos!`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao vincular instância.');
+    } finally {
+      setConnectingWa(false);
     }
   };
 
@@ -889,6 +942,15 @@ export const WhatsAppScreen: React.FC = () => {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                onClick={handleFetchDockerSessions}
+                disabled={loadingSessions || connectingWa}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white font-semibold flex items-center gap-1.5"
+              >
+                {loadingSessions ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                Listar Instâncias (Docker)
+              </button>
+              <button
+                type="button"
                 onClick={handleConnectOpenWA}
                 disabled={connectingWa}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5"
@@ -926,6 +988,40 @@ export const WhatsAppScreen: React.FC = () => {
                 </>
               )}
             </div>
+
+            {dockerSessions.length > 0 && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                <p className="font-semibold text-slate-700 dark:text-slate-200">
+                  Selecione a instância ativa do Docker OpenWA:
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  {dockerSessions.map((s) => {
+                    const sid = s.id || s.sessionId || '';
+                    const isSelected = settings.session_id === sid;
+                    return (
+                      <button
+                        key={sid || s.name}
+                        type="button"
+                        onClick={() => handleSelectDockerSession(s)}
+                        className={`w-full text-left px-3 py-2 rounded-lg border flex items-center justify-between transition-colors ${
+                          isSelected
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 text-emerald-900 dark:text-emerald-100'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>
+                          <strong>{s.name || sid}</strong>
+                          {s.phone ? ` (${s.phone})` : ''}
+                        </span>
+                        <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700">
+                          {s.status || 'desconhecido'}{isSelected ? ' • ATIVA' : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {qrPollingMsg && (
               <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
