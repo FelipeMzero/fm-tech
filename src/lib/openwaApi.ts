@@ -7,7 +7,8 @@ export type WhatsAppTemplateKey =
   | 'acesso_vencido'
   | 'aviso_3_dias'
   | 'aviso_dia_vencimento'
-  | 'notificacao_admin_pagamento';
+  | 'notificacao_admin_pagamento'
+  | 'solicitacao_renovacao';
 
 export interface WhatsAppSettings {
   id?: string;
@@ -589,4 +590,83 @@ export async function sendManualRenewalWhatsApp(
   }
 
   return { sent: clientSent, adminSent, reason: clientFailReason };
+}
+
+/**
+ * Dispara uma solicitação de renovação (template 'solicitacao_renovacao')
+ * via OpenWA diretamente do Painel IPTV / P2P (Fila de Renovação),
+ * gerando o link de pagamento Mercado Pago e registrando em whatsapp_logs.
+ */
+export async function sendRenewalRequestWhatsApp(
+  client: SupabaseIptvClient
+): Promise<{ sent: boolean; paymentUrl?: string; reason?: string }> {
+  const phone = formatWhatsAppPhone(client.whatsapp);
+  if (!phone || phone.length < 10) {
+    return { sent: false, reason: 'Cliente sem WhatsApp válido cadastrado.' };
+  }
+
+  const [settings, templates] = await Promise.all([
+    getWhatsAppSettings().catch(() => null),
+    getWhatsAppTemplates().catch(() => []),
+  ]);
+
+  if (!settings?.session_id) {
+    return { sent: false, reason: 'Sessão OpenWA não conectada. Vincule uma instância na aba WhatsApp.' };
+  }
+
+  const paymentUrl = await generateIptvPaymentLink(client, settings.plan_prices || {}, 1);
+  const expFormatted = client.exp_date
+    ? new Date(client.exp_date).toLocaleDateString('pt-BR')
+    : '-';
+  const clientName = client.notes?.trim() || client.username;
+  const days = getCalendarDaysUntil(client.exp_date);
+
+  const tpl = templates.find((t) => t.template_key === 'solicitacao_renovacao' && t.active);
+  const defaultBody =
+    `Olá ${clientName}! 👋\n\n` +
+    `Passando para lembrar da renovação do seu acesso *${client.plan_name || 'IPTV/P2P'}* (usuário \`${client.username}\`), com vencimento em *${expFormatted}*.\n\n` +
+    `💳 *Para renovar agora de forma rápida (PIX/Cartão), acesse o link abaixo:*\n${paymentUrl}\n\n` +
+    `Assim que o pagamento for confirmado, seu acesso é renovado automaticamente. Qualquer dúvida estamos à disposição!`;
+
+  const messageText = tpl
+    ? renderWhatsAppTemplate(tpl.body, {
+        nome: clientName,
+        usuario: client.username,
+        senha: client.password,
+        plano: client.plan_name || 'Essencial 2 IPTV + 1 P2P',
+        vencimento: expFormatted,
+        dias_restantes: days ?? '',
+        link_pagamento: paymentUrl,
+        periodo: '1 Mês',
+      })
+    : defaultBody;
+
+  const logEntry = await createWhatsAppLog({
+    iptv_client_id: client.id,
+    client_name: clientName,
+    phone,
+    template_key: 'solicitacao_renovacao',
+    message_text: messageText,
+    image_url: tpl?.image_url || null,
+    payment_url: paymentUrl,
+    status: 'queued',
+    attempt_count: 1,
+  });
+
+  try {
+    await sendOpenWAMessage(settings.session_id, phone, messageText, tpl?.image_url);
+    await updateWhatsAppLog(logEntry.id, {
+      status: 'sent',
+      sent_at: new Date().toISOString(),
+      error_message: null,
+    });
+    return { sent: true, paymentUrl };
+  } catch (err: any) {
+    const reason = err?.message || 'Erro ao enviar solicitação via OpenWA';
+    await updateWhatsAppLog(logEntry.id, {
+      status: 'failed',
+      error_message: reason,
+    });
+    return { sent: false, paymentUrl, reason };
+  }
 }
