@@ -428,38 +428,84 @@ export async function generateIptvPaymentLink(
   const periodLabel = months === 1 ? '1 Mês' : `${months} Meses`;
   const baseUrl = (window.location.origin + window.location.pathname).replace(/\/$/, '');
 
+  // Lê as configurações do gateway Mercado Pago conectado no painel
+  let mpConfig: {
+    accessToken?: string;
+    sandboxMode?: boolean;
+    statement_descriptor?: string;
+    notification_url?: string;
+  } = {};
+  try {
+    const saved = localStorage.getItem('fmtech_mercadopago_config');
+    if (saved) mpConfig = JSON.parse(saved);
+  } catch {
+    // Ignora falha ao ler localStorage
+  }
+
+  const isSandbox = Boolean(mpConfig.sandboxMode || mpConfig.accessToken?.trim().startsWith('TEST-'));
+  const payload: Record<string, any> = {
+    items: [
+      {
+        id: `iptv-${client.username}-${periodKey}`,
+        title: `Renovação ${periodLabel} IPTV/P2P - ${client.username}`,
+        description: `Renovação ${periodLabel} (${client.notes || client.username})`,
+        quantity: 1,
+        currency_id: 'BRL',
+        unit_price: parseFloat(amount.toFixed(2)),
+      },
+    ],
+    external_reference: `iptv_${client.id}_months_${months}_ext_${client.external_id || 0}`,
+    statement_descriptor: mpConfig.statement_descriptor || 'FM TECH IPTV',
+    back_urls: {
+      success: `${baseUrl}/#/`,
+      pending: `${baseUrl}/#/`,
+      failure: `${baseUrl}/#/`,
+    },
+    auto_return: 'approved',
+  };
+
+  if (mpConfig.notification_url?.trim() && !mpConfig.notification_url.includes('github.io')) {
+    payload.notification_url = mpConfig.notification_url.trim();
+  }
+
+  // 1. Tenta via Edge Function mercadopago-checkout (usa MP_ACCESS_TOKEN do servidor ou token do gateway)
   try {
     const sb = getSupabaseClient();
     const { data, error } = await sb.functions.invoke('mercadopago-checkout', {
       body: {
         action: 'create_preference',
-        payload: {
-          items: [
-            {
-              id: `iptv-${client.username}-${periodKey}`,
-              title: `Renovação ${periodLabel} IPTV/P2P - ${client.username}`,
-              description: `Renovação ${periodLabel} (${client.notes || client.username})`,
-              quantity: 1,
-              currency_id: 'BRL',
-              unit_price: parseFloat(amount.toFixed(2)),
-            },
-          ],
-          external_reference: `iptv_${client.id}_months_${months}_ext_${client.external_id || 0}`,
-          statement_descriptor: 'FM TECH IPTV',
-          back_urls: {
-            success: `${baseUrl}/#/`,
-            pending: `${baseUrl}/#/`,
-            failure: `${baseUrl}/#/`,
-          },
-          auto_return: 'approved',
-        },
+        accessToken: mpConfig.accessToken?.trim() || undefined,
+        payload,
       },
     });
-    if (!error && data?.success && data?.init_point) {
-      return data.init_point;
+    if (!error && data?.success) {
+      const url = isSandbox ? (data.sandbox_init_point || data.init_point) : data.init_point;
+      if (url) return url;
     }
   } catch {
-    // Fallback amigável caso mercadopago-checkout ainda não esteja publicado
+    // Segue para fallback direto
+  }
+
+  // 2. Fallback direto na API do Mercado Pago usando o Access Token conectado no gateway
+  const token = mpConfig.accessToken?.trim();
+  if (token && (token.startsWith('APP_USR-') || token.startsWith('TEST-'))) {
+    try {
+      const res = await fetch('https://api.mercadopago.com/checkout/preferences', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const url = isSandbox ? (data.sandbox_init_point || data.init_point) : data.init_point;
+        if (url) return url;
+      }
+    } catch {
+      // Ignora erro de CORS/rede no fallback
+    }
   }
 
   return `${baseUrl}/#/pagar-iptv?u=${encodeURIComponent(client.username)}&v=${amount.toFixed(2)}`;

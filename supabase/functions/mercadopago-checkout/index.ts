@@ -22,15 +22,15 @@ serve(async (req) => {
   }
 
   try {
-    const mpToken = Deno.env.get("MP_ACCESS_TOKEN");
+    const body = await req.json();
+    const mpToken = Deno.env.get("MP_ACCESS_TOKEN") || String(body?.accessToken || "").trim();
     if (!mpToken) {
       return new Response(
-        JSON.stringify({ error: "MP_ACCESS_TOKEN não configurado nos Secrets do Supabase." }),
+        JSON.stringify({ error: "MP_ACCESS_TOKEN não configurado nos Secrets do Supabase nem no Gateway." }),
         { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const body = await req.json();
     const action = body?.action;
 
     if (action === "create_preference") {
