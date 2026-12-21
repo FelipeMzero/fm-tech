@@ -891,14 +891,14 @@ export const IPTVScreen: React.FC = () => {
                             onClick={() => handleSendRenewalRequest(item)}
                             disabled={requestingRenewalId === item.id}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-60"
-                            title="Enviar solicitação de renovação via OpenWA (template + link)"
+                            title="Cobrar / Enviar solicitação de renovação via OpenWA (template + link)"
                           >
                             {requestingRenewalId === item.id ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
                             ) : (
                               <Send className="w-3 h-3" />
                             )}
-                            Solicitar Renovação
+                            Cobrar
                           </button>
                           <button
                             onClick={() => setExtendTarget(item)}
