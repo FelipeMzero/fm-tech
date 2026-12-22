@@ -435,9 +435,47 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         localStorage.setItem(STORAGE_KEYS.SALES, JSON.stringify(mappedSales));
       }
 
-      if (!financeRes.error && financeRes.data && financeRes.data.length > 0) {
-        setTransactions(financeRes.data as FinancialTransaction[]);
-        localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(financeRes.data));
+      const remoteTxList: FinancialTransaction[] =
+        !financeRes.error && Array.isArray(financeRes.data)
+          ? (financeRes.data as FinancialTransaction[])
+          : [];
+
+      const loadedOrdersForFinance: ServiceOrder[] =
+        !osRes.error && Array.isArray(osRes.data) ? (osRes.data as ServiceOrder[]) : [];
+
+      const missingInvoicedTxs: FinancialTransaction[] = [];
+      for (const osItem of loadedOrdersForFinance) {
+        if (osItem.invoiced && !remoteTxList.some((t) => t.service_order_id === osItem.id)) {
+          const clientObj = (clientsRes.data as Client[] | undefined)?.find((c) => c.id === osItem.client_id);
+          const txDate = (osItem.created_at || new Date().toISOString()).split('T')[0];
+          const backfillTx: FinancialTransaction = {
+            id: generateUUID(),
+            description: `Faturamento OS #${osItem.os_number} - ${osItem.equipment_type} ${osItem.brand || ''} ${osItem.model || ''} (${clientObj?.name || 'Cliente'})`.replace(/\s+/g, ' ').trim(),
+            type: 'receita',
+            category: 'Ordem de Serviço',
+            client_id: osItem.client_id,
+            client_name: clientObj?.name,
+            service_order_id: osItem.id,
+            os_number: osItem.os_number,
+            amount: Number(osItem.total_amount || 0),
+            discount: Number(osItem.discount_value || 0),
+            paid_amount: Number(osItem.total_amount || 0),
+            due_date: txDate,
+            payment_date: txDate,
+            status: 'pago',
+            payment_method: 'pix',
+            notes: `Sincronizado automaticamente da OS faturada #${osItem.os_number}.`,
+            created_at: osItem.created_at || new Date().toISOString(),
+          };
+          missingInvoicedTxs.push(backfillTx);
+          await client.from('financial_transactions').upsert(toSupabaseTransaction(backfillTx));
+        }
+      }
+
+      const finalTxList = [...missingInvoicedTxs, ...remoteTxList];
+      if (finalTxList.length > 0) {
+        setTransactions(finalTxList);
+        localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(finalTxList));
       }
 
       if (!usersRes.error && usersRes.data && usersRes.data.length > 0) {
@@ -1484,9 +1522,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const client = clients.find(c => c.id === os.client_id);
     const today = new Date().toISOString().split('T')[0];
 
-    // Cria lançamento financeiro como receita
-    const newTx: FinancialTransaction = {
-      id: 'fin-' + Date.now(),
+    // Cria lançamento financeiro como receita e persiste no Supabase + localStorage
+    addTransaction({
       description: `Faturamento OS #${os.os_number} - ${os.equipment_type} ${os.brand} ${os.model} (${client?.name || 'Cliente'})`,
       type: 'receita',
       category: 'Ordem de Serviço',
@@ -1502,12 +1539,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       status: 'pago',
       payment_method: paymentMethod,
       notes: `Faturado automaticamente via OS #${os.os_number}. Emitente CPF: ${issuer.cpf}`,
-      created_at: new Date().toISOString(),
-    };
-
-    const newFinance = [newTx, ...transactions];
-    setTransactions(newFinance);
-    localStorage.setItem(STORAGE_KEYS.FINANCE, JSON.stringify(newFinance));
+    });
 
     // Marca OS como faturada
     updateServiceOrder(osId, { invoiced: true });
