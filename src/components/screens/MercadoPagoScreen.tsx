@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../../lib/store';
-import { testMercadoPagoConnection, verifyMercadoPagoPayment, PaymentVerificationResult } from '../../lib/mercadopago';
+import {
+  testMercadoPagoConnection,
+  verifyMercadoPagoPayment,
+  PaymentVerificationResult,
+  saveMercadoPagoSettingsToVault,
+  getMercadoPagoSettingsFromVault,
+} from '../../lib/mercadopago';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import {
   CreditCard,
@@ -56,6 +62,15 @@ export const MercadoPagoScreen: React.FC = () => {
 
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [vaultSynced, setVaultSynced] = useState(false);
+
+  React.useEffect(() => {
+    getMercadoPagoSettingsFromVault()
+      .then((v) => {
+        if (v?.has_access_token) setVaultSynced(true);
+      })
+      .catch(() => {});
+  }, []);
 
   // Webhook Test & Simulation
   const [webhookTesting, setWebhookTesting] = useState(false);
@@ -84,16 +99,20 @@ export const MercadoPagoScreen: React.FC = () => {
   } | null>(null);
   const [copiedPayLink, setCopiedPayLink] = useState(false);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     updateMercadoPagoSettings(form);
+    try {
+      await saveMercadoPagoSettingsToVault(form);
+      setVaultSynced(true);
+    } catch {
+      // Mantém salvo localmente se o usuário não estiver autenticado no Supabase
+    }
     addAuditLog('Mercado Pago', 'Atualização', 'Configurações de integração com Mercado Pago atualizadas.');
-    setTimeout(() => {
-      setSaving(false);
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
-    }, 400);
+    setSaving(false);
+    setSaveSuccess(true);
+    setTimeout(() => setSaveSuccess(false), 3000);
   };
 
   const handleTestConnection = async () => {
@@ -490,7 +509,7 @@ export const MercadoPagoScreen: React.FC = () => {
                 {saveSuccess && (
                   <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
                     <CheckCircle2 className="w-4 h-4" />
-                    Salvo com sucesso!
+                    Salvo com sucesso{vaultSynced ? ' (local + Vault)' : ''}!
                   </span>
                 )}
                 <button

@@ -11,6 +11,7 @@ import {
   extractOSToken
 } from '../../lib/utils';
 import { OSFormModal } from '../os/OSFormModal';
+import { sendOSWhatsAppViaOpenWA } from '../../lib/openwaApi';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
 import { OSPrintThermalModal } from '../os/OSPrintThermalModal';
 import { ISSNetModal } from '../os/ISSNetModal';
@@ -128,8 +129,8 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
     return matchesStatus && matchesSearch;
   });
 
-  // Geração de mensagem formatada para WhatsApp por status
-  const handleShareWhatsApp = (os: ServiceOrder) => {
+  // Geração de mensagem formatada para WhatsApp por status (envia via OpenWA se conectado, ou abre wa.me)
+  const handleShareWhatsApp = async (os: ServiceOrder) => {
     const client = clients.find(c => c.id === os.client_id);
     const cleanPhone = (client?.whatsapp || client?.phone || '').replace(/\D/g, '');
     const trackingUrl = buildPublicOSUrl(os, client);
@@ -158,17 +159,25 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
       ? `\nChave PIX (${issuer.pix_key_type}): *${issuer.pix_key}*`
       : '';
 
-    const text = encodeURIComponent(
+    const plainText =
       `Olá ${client?.name || 'Cliente'}!\n` +
       `Aqui é da *${issuer.trade_name || issuer.full_name}*.\n\n` +
       `${statusMsg}\n\n` +
       `🔗 *Acompanhe fotos, laudo e assinatura pelo link seguro:*\n` +
       `${trackingUrl}${paymentLinkText}\n` +
       `${pixInfo}\n\n` +
-      `Qualquer dúvida estamos à disposição!`
-    );
+      `Qualquer dúvida estamos à disposição!`;
 
-    const waUrl = cleanPhone 
+    if (cleanPhone.length >= 10) {
+      const openwaRes = await sendOSWhatsAppViaOpenWA(cleanPhone, client?.name || 'Cliente', plainText).catch(() => ({ sent: false }));
+      if (openwaRes.sent) {
+        alert(`Status da OS ${osCode} enviado via OpenWA para ${client?.name || cleanPhone}!`);
+        return;
+      }
+    }
+
+    const text = encodeURIComponent(plainText);
+    const waUrl = cleanPhone
       ? `https://wa.me/55${cleanPhone}?text=${text}`
       : `https://wa.me/?text=${text}`;
 

@@ -27,6 +27,33 @@ export interface PaymentVerificationResult {
   message: string;
 }
 
+export async function saveMercadoPagoSettingsToVault(settings: Partial<MercadoPagoSettings> & { webhook_secret?: string }): Promise<void> {
+  const sb = getSupabaseClient();
+  const { error } = await sb.rpc('save_mercadopago_settings_secure', {
+    p_access_token: settings.access_token?.trim() || null,
+    p_public_key: settings.public_key?.trim() || null,
+    p_webhook_secret: settings.webhook_secret?.trim() || null,
+    p_sandbox_mode: Boolean(settings.sandbox),
+    p_statement_descriptor: settings.statement_descriptor?.trim() || 'FM TECH',
+    p_notification_url: settings.notification_url?.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function getMercadoPagoSettingsFromVault(): Promise<{
+  public_key?: string;
+  sandbox_mode: boolean;
+  statement_descriptor: string;
+  notification_url?: string;
+  has_access_token: boolean;
+  has_webhook_secret: boolean;
+} | null> {
+  const sb = getSupabaseClient();
+  const { data, error } = await sb.rpc('get_mercadopago_settings_secure');
+  if (error) return null;
+  return data;
+}
+
 /**
  * Testa a conexão das credenciais com a API do Mercado Pago
  * Endpoint: GET https://api.mercadopago.com/users/me

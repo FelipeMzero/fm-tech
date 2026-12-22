@@ -20,6 +20,7 @@ import {
   CloudDownload,
   Coins,
   Send,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   ENUM_PLANS,
@@ -51,7 +52,12 @@ import {
   getIptvAppActivations,
   getIptvCreditsBalance,
 } from '../../lib/iptvApi';
-import { sendManualRenewalWhatsApp, sendRenewalRequestWhatsApp } from '../../lib/openwaApi';
+import {
+  sendManualRenewalWhatsApp,
+  sendRenewalRequestWhatsApp,
+  checkOpenWANumber,
+  getWhatsAppSettings,
+} from '../../lib/openwaApi';
 
 type FilterTab = 'queue' | 'expiring3d' | 'expired' | 'active' | 'all' | 'trials';
 
@@ -77,6 +83,13 @@ export const IPTVScreen: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [syncingWManage, setSyncingWManage] = useState<boolean>(false);
   const [requestingRenewalId, setRequestingRenewalId] = useState<string | null>(null);
+  const [validatingWa, setValidatingWa] = useState<boolean>(false);
+  const [waValidityMap, setWaValidityMap] = useState<Record<string, 'valid' | 'invalid'>>({});
+  const [chargeTarget, setChargeTarget] = useState<SupabaseIptvClient | null>(null);
+  const [chargeMonths, setChargeMonths] = useState<1 | 3 | 6 | 12>(1);
+  const [chargeNewPlanId, setChargeNewPlanId] = useState<number | null>(null);
+  const [planPrices, setPlanPrices] = useState<Record<string, number>>({ '1m': 35, '3m': 90, '6m': 170, '12m': 300 });
+  const [chargingAction, setChargingAction] = useState<'send' | 'activate' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [successMsg, setSuccessMsg] = useState<string>('');
   const [filterTab, setFilterTab] = useState<FilterTab>('queue');
@@ -290,21 +303,150 @@ export const IPTVScreen: React.FC = () => {
     window.open(url, '_blank');
   };
 
-  const handleSendRenewalRequest = async (item: SupabaseIptvClient) => {
-    setRequestingRenewalId(item.id);
+  const openChargeModal = async (item: SupabaseIptvClient) => {
+    setChargeTarget(item);
+    setChargeMonths(1);
+    setChargeNewPlanId(null);
+    setErrorMsg('');
+    const waSettings = await getWhatsAppSettings().catch(() => null);
+    if (waSettings?.plan_prices) {
+      setPlanPrices(waSettings.plan_prices);
+    }
+  };
+
+  const handleValidateWhatsApps = async () => {
+    setValidatingWa(true);
     setErrorMsg('');
     try {
-      const res = await sendRenewalRequestWhatsApp(item);
+      const waSettings = await getWhatsAppSettings().catch(() => null);
+      if (!waSettings?.session_id) {
+        setErrorMsg('Conecte uma instância OpenWA na aba WhatsApp antes de validar os números.');
+        return;
+      }
+      const nextMap: Record<string, 'valid' | 'invalid'> = { ...waValidityMap };
+      let validCount = 0;
+      let invalidCount = 0;
+      for (const item of clientsList) {
+        const digits = (item.whatsapp || '').replace(/\D/g, '');
+        if (digits.length < 10) {
+          nextMap[item.id] = 'invalid';
+          invalidCount++;
+          continue;
+        }
+        const checked = await checkOpenWANumber(waSettings.session_id, digits);
+        if (checked) {
+          nextMap[item.id] = checked.exists ? 'valid' : 'invalid';
+          if (checked.exists) validCount++;
+          else invalidCount++;
+        }
+      }
+      setWaValidityMap(nextMap);
+      notifySuccess(`Validação concluída: ${validCount} com WhatsApp ativo, ${invalidCount} inválido(s)/sem WhatsApp.`);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao validar WhatsApps.');
+    } finally {
+      setValidatingWa(false);
+    }
+  };
+
+  const handleChargeSendLink = async () => {
+    if (!chargeTarget) return;
+    setChargingAction('send');
+    setErrorMsg('');
+    try {
+      const chosenPlan = chargeNewPlanId !== null ? ENUM_PLANS.find((p) => p.id === chargeNewPlanId) : null;
+      const insufficientCredits = creditsBalance !== null && creditsBalance < chargeMonths;
+      const res = await sendRenewalRequestWhatsApp(chargeTarget, {
+        months: chargeMonths,
+        newPlanName: chosenPlan?.name,
+        pendingPanelAdjustment: insufficientCredits,
+      });
       if (res.sent) {
-        notifySuccess(`Solicitação de renovação enviada via OpenWA para ${item.notes?.trim() || item.username}!`);
+        notifySuccess(
+          `Cobrança (${chargeMonths}m${chosenPlan ? ` • ${chosenPlan.name}` : ''}) enviada via OpenWA para ${chargeTarget.notes?.trim() || chargeTarget.username}!`
+        );
+        setChargeTarget(null);
       } else {
-        setErrorMsg(res.reason || 'Não foi possível enviar a solicitação de renovação.');
+        setErrorMsg(res.reason || 'Não foi possível enviar a cobrança.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erro ao enviar solicitação de renovação.');
+      setErrorMsg(err?.message || 'Erro ao enviar cobrança.');
     } finally {
-      setRequestingRenewalId(null);
+      setChargingAction(null);
     }
+  };
+
+  const handleChargeDirectActivate = async () => {
+    if (!chargeTarget) return;
+    setChargingAction('activate');
+    setErrorMsg('');
+    try {
+      const chosenPlan = chargeNewPlanId !== null ? ENUM_PLANS.find((p) => p.id === chargeNewPlanId) : null;
+      if (chosenPlan && chargeTarget.external_id) {
+        await manageIptvPlan(chargeTarget.external_id, {
+          planId: chosenPlan.id,
+          access: 2,
+          access_nexus: 0,
+        });
+      }
+
+      let newExpIso = chargeTarget.exp_date || new Date().toISOString();
+      if (chargeTarget.external_id) {
+        if (chargeTarget.is_trial) {
+          const actRes = await activateIptvTrial(chargeTarget.external_id, {
+            planId: chosenPlan?.id ?? chargeTarget.plan_id ?? 2,
+            months: chargeMonths,
+            whatsapp: chargeTarget.whatsapp || undefined,
+            country: 'Brasil',
+            package_iptv: 30,
+            package_p2p: '64399dca5ea59e8a1de2b083',
+            access_iptv: 2,
+            access_nexus: 0,
+          });
+          if (actRes?.expDate) newExpIso = actRes.expDate;
+        } else {
+          const extRes = await extendIptvLine(chargeTarget.external_id, { months: chargeMonths });
+          if (extRes?.expDate) newExpIso = extRes.expDate;
+        }
+      } else {
+        const baseTime = chargeTarget.exp_date ? Math.max(Date.now(), new Date(chargeTarget.exp_date).getTime()) : Date.now();
+        const d = new Date(baseTime);
+        d.setMonth(d.getMonth() + chargeMonths);
+        newExpIso = d.toISOString();
+      }
+
+      const updatedClient: SupabaseIptvClient = {
+        ...chargeTarget,
+        is_trial: false,
+        status: 'ativo',
+        exp_date: newExpIso,
+        plan_id: chosenPlan?.id ?? chargeTarget.plan_id,
+        plan_name: chosenPlan?.name ?? chargeTarget.plan_name,
+      };
+      await upsertIptvClientToSupabase(updatedClient);
+
+      const periodLabel = chargeMonths === 1 ? '01 mês' : `${String(chargeMonths).padStart(2, '0')} meses`;
+      const waRes = await sendManualRenewalWhatsApp(updatedClient, newExpIso, periodLabel).catch((e) => ({
+        sent: false,
+        reason: e?.message,
+      }));
+
+      notifySuccess(
+        waRes.sent
+          ? `Acesso de ${updatedClient.username} ativado/renovado (${periodLabel}) e confirmação enviada no WhatsApp!`
+          : `Acesso de ${updatedClient.username} ativado/renovado! (WhatsApp: ${waRes.reason || 'não enviado'})`
+      );
+      setChargeTarget(null);
+      await fetchFromSupabase();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Erro ao ativar/renovar acesso no painel.');
+    } finally {
+      setChargingAction(null);
+    }
+  };
+
+  const handleSendRenewalRequest = async (item: SupabaseIptvClient) => {
+    await openChargeModal(item);
   };
 
   const handleCreateClient = async (e: React.FormEvent) => {
@@ -647,6 +789,15 @@ export const IPTVScreen: React.FC = () => {
             Atualizar
           </button>
           <button
+            onClick={handleValidateWhatsApps}
+            disabled={validatingWa}
+            className="px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 flex items-center gap-1.5"
+            title="Verificar na fila quais números têm WhatsApp ativo via OpenWA"
+          >
+            <ShieldCheck className={`w-3.5 h-3.5 ${validatingWa ? 'animate-pulse' : ''}`} />
+            {validatingWa ? 'Validando...' : 'Validar WhatsApps'}
+          </button>
+          <button
             onClick={handleSyncWManage}
             disabled={syncingWManage}
             className="px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 flex items-center gap-1.5"
@@ -869,13 +1020,22 @@ export const IPTVScreen: React.FC = () => {
                         )}
                       </td>
                       <td className="p-3">
-                        <button
-                          onClick={() => sendWhatsAppReminder(item)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-[11px] font-semibold"
-                        >
-                          <MessageSquare className="w-3 h-3" />
-                          {item.whatsapp || 'Enviar'}
-                        </button>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            onClick={() => openChargeModal(item)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 text-[11px] font-semibold"
+                            title="Cobrar / Enviar mensagem usando o template via OpenWA"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            {item.whatsapp || 'Sem número'}
+                          </button>
+                          {waValidityMap[item.id] === 'valid' && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">WA OK</span>
+                          )}
+                          {waValidityMap[item.id] === 'invalid' && (
+                            <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold">Sem WA</span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-3">
                         <div className="flex items-center justify-end gap-1 flex-wrap">
@@ -1315,6 +1475,155 @@ export const IPTVScreen: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL COBRAR / ESCOLHER PLANO & PERÍODO */}
+      {chargeTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-5 space-y-4 border border-slate-200 dark:border-slate-800 text-xs max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Send className="w-4 h-4 text-emerald-600" />
+                Cobrar / Renovar: {chargeTarget.notes?.trim() || chargeTarget.username}
+              </h2>
+              <span className="text-[11px] font-mono text-slate-500">
+                {chargeTarget.whatsapp || 'Sem WhatsApp'}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Plano atual: <strong>{chargeTarget.plan_name || 'Essencial 2 IPTV + 1 P2P'}</strong>
+              </span>
+              <span>
+                Créditos no painel:{' '}
+                <strong className={creditsBalance !== null && creditsBalance < chargeMonths ? 'text-red-600' : 'text-emerald-600'}>
+                  {creditsBalance !== null ? creditsBalance : 'Não consultado'}
+                </strong>
+              </span>
+            </div>
+
+            {/* Seleção de Período */}
+            <div className="space-y-1.5">
+              <label className="font-semibold block">1. Escolha o período:</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {([1, 3, 6, 12] as const).map((m) => {
+                  const price = Number(planPrices[`${m}m`] ?? (m * 30));
+                  const active = chargeMonths === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChargeMonths(m)}
+                      className={`p-2 rounded-xl border text-center transition-colors ${
+                        active
+                          ? 'bg-emerald-600 text-white border-emerald-600 font-bold'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div>{m === 1 ? '1 Mês' : `${m} Meses`}</div>
+                      <div className={`text-[11px] ${active ? 'text-emerald-100' : 'text-slate-500'}`}>
+                        R$ {price.toFixed(2)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Seleção de Novo Plano */}
+            <div className="space-y-1.5">
+              <label className="font-semibold block">2. Escolher um novo plano (opcional):</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setChargeNewPlanId(null)}
+                  className={`p-2 rounded-xl border text-left transition-colors ${
+                    chargeNewPlanId === null
+                      ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  Manter plano atual ({chargeTarget.plan_name || 'Atual'})
+                </button>
+                {ENUM_PLANS.map((p) => {
+                  const active = chargeNewPlanId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setChargeNewPlanId(p.id)}
+                      className={`p-2 rounded-xl border text-left transition-colors ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Aviso de Crédito do Painel */}
+            {creditsBalance !== null && creditsBalance < chargeMonths ? (
+              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Painel sem crédito suficiente ({creditsBalance} disponível vs {chargeMonths} necessário). Ao enviar, o cliente será informado que o acesso será ajustado no painel e receberá o link para realizar o pagamento.
+                </span>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>
+                  {creditsBalance !== null
+                    ? `Painel com ${creditsBalance} crédito(s): você pode ativar/renovar direto agora ou enviar o link de cobrança.`
+                    : 'Você pode enviar o link de cobrança pelo template ou ativar/renovar direto no painel.'}
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setChargeTarget(null)}
+                className="px-3 py-2 rounded-xl border dark:border-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => sendWhatsAppReminder(chargeTarget)}
+                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold"
+                title="Abrir wa.me no navegador"
+              >
+                Abrir wa.me
+              </button>
+              {(creditsBalance === null || creditsBalance >= chargeMonths) && (
+                <button
+                  type="button"
+                  onClick={handleChargeDirectActivate}
+                  disabled={chargingAction !== null}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {chargingAction === 'activate' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+                  Ativar Direto + WhatsApp
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleChargeSendLink}
+                disabled={chargingAction !== null}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {chargingAction === 'send' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                Enviar Cobrança (OpenWA)
+              </button>
+            </div>
           </div>
         </div>
       )}

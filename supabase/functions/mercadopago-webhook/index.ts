@@ -80,7 +80,20 @@ serve(async (req) => {
       const topic = url.searchParams.get("topic") || payload?.type || payload?.action;
       const paymentId = String(url.searchParams.get("id") || payload?.data?.id || payload?.id || "");
 
-      const webhookSecret = Deno.env.get("MP_WEBHOOK_SECRET");
+      const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      let mpToken = Deno.env.get("MP_ACCESS_TOKEN") || "";
+      let webhookSecret = Deno.env.get("MP_WEBHOOK_SECRET") || "";
+
+      if ((!mpToken || !webhookSecret) && supabaseUrl && serviceRoleKey) {
+        const sbPre = createClient(supabaseUrl, serviceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data: mpCreds } = await sbPre.rpc("get_mercadopago_credentials_internal");
+        if (!mpToken && mpCreds?.access_token) mpToken = String(mpCreds.access_token).trim();
+        if (!webhookSecret && mpCreds?.webhook_secret) webhookSecret = String(mpCreds.webhook_secret).trim();
+      }
+
       if (webhookSecret && paymentId) {
         const valid = await verifyMercadoPagoSignature(
           req.headers.get("x-signature"),
@@ -95,10 +108,6 @@ serve(async (req) => {
           });
         }
       }
-
-      const mpToken = Deno.env.get("MP_ACCESS_TOKEN");
-      const supabaseUrl = Deno.env.get("SUPABASE_URL");
-      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
       if (paymentId && mpToken && supabaseUrl && serviceRoleKey && (topic === "payment" || String(topic).startsWith("payment."))) {
         const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {

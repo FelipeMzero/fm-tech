@@ -477,7 +477,9 @@ export async function generateIptvPaymentLink(
 
   // Lê as configurações do gateway Mercado Pago conectado no painel
   let mpConfig: {
+    access_token?: string;
     accessToken?: string;
+    sandbox?: boolean;
     sandboxMode?: boolean;
     statement_descriptor?: string;
     notification_url?: string;
@@ -489,7 +491,8 @@ export async function generateIptvPaymentLink(
     // Ignora falha ao ler localStorage
   }
 
-  const isSandbox = Boolean(mpConfig.sandboxMode || mpConfig.accessToken?.trim().startsWith('TEST-'));
+  const rawToken = (mpConfig.access_token || mpConfig.accessToken || '').trim();
+  const isSandbox = Boolean(mpConfig.sandbox ?? mpConfig.sandboxMode ?? rawToken.startsWith('TEST-'));
   const payload: Record<string, any> = {
     items: [
       {
@@ -521,7 +524,7 @@ export async function generateIptvPaymentLink(
     const { data, error } = await sb.functions.invoke('mercadopago-checkout', {
       body: {
         action: 'create_preference',
-        accessToken: mpConfig.accessToken?.trim() || undefined,
+        accessToken: rawToken || undefined,
         payload,
       },
     });
@@ -534,13 +537,12 @@ export async function generateIptvPaymentLink(
   }
 
   // 2. Fallback direto na API do Mercado Pago usando o Access Token conectado no gateway
-  const token = mpConfig.accessToken?.trim();
-  if (token && (token.startsWith('APP_USR-') || token.startsWith('TEST-'))) {
+  if (rawToken && (rawToken.startsWith('APP_USR-') || rawToken.startsWith('TEST-'))) {
     try {
       const res = await fetch('https://api.mercadopago.com/checkout/preferences', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${rawToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
@@ -691,7 +693,12 @@ export async function sendManualRenewalWhatsApp(
  * gerando o link de pagamento Mercado Pago e registrando em whatsapp_logs.
  */
 export async function sendRenewalRequestWhatsApp(
-  client: SupabaseIptvClient
+  client: SupabaseIptvClient,
+  options?: {
+    months?: 1 | 3 | 6 | 12;
+    newPlanName?: string;
+    pendingPanelAdjustment?: boolean;
+  }
 ): Promise<{ sent: boolean; paymentUrl?: string; reason?: string }> {
   const phone = formatWhatsAppPhone(client.whatsapp);
   if (!phone || phone.length < 10) {
@@ -707,7 +714,11 @@ export async function sendRenewalRequestWhatsApp(
     return { sent: false, reason: 'Sessão OpenWA não conectada. Vincule uma instância na aba WhatsApp.' };
   }
 
-  const paymentUrl = await generateIptvPaymentLink(client, settings.plan_prices || {}, 1);
+  const months = options?.months || 1;
+  const periodLabel = months === 1 ? '1 Mês' : `${months} Meses`;
+  const planName = options?.newPlanName?.trim() || client.plan_name || 'Essencial 2 IPTV + 1 P2P';
+
+  const paymentUrl = await generateIptvPaymentLink(client, settings.plan_prices || {}, months);
   const expFormatted = client.exp_date
     ? new Date(client.exp_date).toLocaleDateString('pt-BR')
     : '-';
@@ -717,22 +728,26 @@ export async function sendRenewalRequestWhatsApp(
   const tpl = templates.find((t) => t.template_key === 'solicitacao_renovacao' && t.active);
   const defaultBody =
     `Olá ${clientName}! 👋\n\n` +
-    `Passando para lembrar da renovação do seu acesso *${client.plan_name || 'IPTV/P2P'}* (usuário \`${client.username}\`), com vencimento em *${expFormatted}*.\n\n` +
-    `💳 *Para renovar agora de forma rápida (PIX/Cartão), acesse o link abaixo:*\n${paymentUrl}\n\n` +
+    `Passando para lembrar da renovação do seu acesso *${planName}* (usuário \`${client.username}\`), com vencimento em *${expFormatted}*.\n\n` +
+    `💳 *Para renovar agora (${periodLabel}) de forma rápida (PIX/Cartão), acesse o link abaixo:*\n${paymentUrl}\n\n` +
     `Assim que o pagamento for confirmado, seu acesso é renovado automaticamente. Qualquer dúvida estamos à disposição!`;
 
-  const messageText = tpl
+  let messageText = tpl
     ? renderWhatsAppTemplate(tpl.body, {
         nome: clientName,
         usuario: client.username,
         senha: client.password,
-        plano: client.plan_name || 'Essencial 2 IPTV + 1 P2P',
+        plano: planName,
         vencimento: expFormatted,
         dias_restantes: days ?? '',
         link_pagamento: paymentUrl,
-        periodo: '1 Mês',
+        periodo: periodLabel,
       })
     : defaultBody;
+
+  if (options?.pendingPanelAdjustment) {
+    messageText += `\n\n⚙️ *Obs.:* Vamos ajustar seu acesso para o plano *${planName}* (${periodLabel}) no painel e, assim que realizar o pagamento pelo link acima, já liberamos a atualização.`;
+  }
 
   const logEntry = await createWhatsAppLog({
     iptv_client_id: client.id,
@@ -761,5 +776,52 @@ export async function sendRenewalRequestWhatsApp(
       error_message: reason,
     });
     return { sent: false, paymentUrl, reason };
+  }
+}
+
+/**
+ * Envia mensagem de Ordem de Serviço / Orçamento / PIX diretamente via OpenWA,
+ * com registro em whatsapp_logs.
+ */
+export async function sendOSWhatsAppViaOpenWA(
+  phoneRaw: string,
+  clientName: string,
+  messageText: string
+): Promise<{ sent: boolean; reason?: string }> {
+  const phone = formatWhatsAppPhone(phoneRaw);
+  if (!phone || phone.length < 10) {
+    return { sent: false, reason: 'Cliente sem WhatsApp/telefone válido cadastrado.' };
+  }
+
+  const settings = await getWhatsAppSettings().catch(() => null);
+  if (!settings?.session_id) {
+    return { sent: false, reason: 'Sessão OpenWA não conectada.' };
+  }
+
+  const logEntry = await createWhatsAppLog({
+    iptv_client_id: null,
+    client_name: `[OS] ${clientName}`,
+    phone,
+    template_key: 'os_notificacao',
+    message_text: messageText,
+    status: 'queued',
+    attempt_count: 1,
+  });
+
+  try {
+    await sendOpenWAMessage(settings.session_id, phone, messageText);
+    await updateWhatsAppLog(logEntry.id, {
+      status: 'sent',
+      sent_at: new Date().toISOString(),
+      error_message: null,
+    });
+    return { sent: true };
+  } catch (err: any) {
+    const reason = err?.message || 'Erro ao enviar OS via OpenWA';
+    await updateWhatsAppLog(logEntry.id, {
+      status: 'failed',
+      error_message: reason,
+    });
+    return { sent: false, reason };
   }
 }
