@@ -28,7 +28,7 @@ serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const mpToken = Deno.env.get("MP_ACCESS_TOKEN") || "";
+    let mpToken = Deno.env.get("MP_ACCESS_TOKEN") || "";
 
     if (!supabaseUrl || !serviceRoleKey) {
       return new Response(JSON.stringify({ error: "Configuração Supabase ausente." }), { status: 500 });
@@ -37,6 +37,11 @@ serve(async (req) => {
     const sbAdmin = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+
+    if (!mpToken) {
+      const { data: mpCreds } = await sbAdmin.rpc("get_mercadopago_credentials_internal");
+      if (mpCreds?.access_token) mpToken = String(mpCreds.access_token).trim();
+    }
 
     const { data: waCreds } = await sbAdmin.rpc("get_openwa_credentials_internal");
     if (!waCreds?.openwa_base_url || !waCreds?.session_id) {
