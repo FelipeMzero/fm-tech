@@ -557,7 +557,7 @@ export async function generateIptvPaymentLink(
     }
   }
 
-  return `${baseUrl}/#/pagar-iptv?u=${encodeURIComponent(client.username)}&v=${amount.toFixed(2)}`;
+  return `${baseUrl}/`;
 }
 
 /**

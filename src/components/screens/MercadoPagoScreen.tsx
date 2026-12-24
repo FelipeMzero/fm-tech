@@ -63,11 +63,22 @@ export const MercadoPagoScreen: React.FC = () => {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [vaultSynced, setVaultSynced] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
 
   React.useEffect(() => {
     getMercadoPagoSettingsFromVault()
       .then((v) => {
-        if (v?.has_access_token) setVaultSynced(true);
+        if (!v) return;
+        if (v.has_access_token) setVaultSynced(true);
+        const hydrated = {
+          public_key: v.public_key ?? form.public_key,
+          sandbox: typeof v.sandbox_mode === 'boolean' ? v.sandbox_mode : form.sandbox,
+          statement_descriptor: v.statement_descriptor || form.statement_descriptor,
+          notification_url: v.notification_url || form.notification_url || DEFAULT_FMTECH_WEBHOOK,
+          enabled: form.enabled || Boolean(v.has_access_token),
+        };
+        setForm((prev) => ({ ...prev, ...hydrated }));
+        updateMercadoPagoSettings(hydrated);
       })
       .catch(() => {});
   }, []);
@@ -102,17 +113,29 @@ export const MercadoPagoScreen: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    updateMercadoPagoSettings(form);
+    setVaultError(null);
+    const normalizedForm = {
+      ...form,
+      access_token: form.access_token?.trim() || '',
+      public_key: form.public_key?.trim() || '',
+      statement_descriptor: form.statement_descriptor?.trim() || 'FM TECH',
+      notification_url: form.notification_url?.trim() || DEFAULT_FMTECH_WEBHOOK,
+    };
+    setForm(normalizedForm);
+    updateMercadoPagoSettings(normalizedForm);
     try {
-      await saveMercadoPagoSettingsToVault(form);
+      await saveMercadoPagoSettingsToVault(normalizedForm);
       setVaultSynced(true);
-    } catch {
-      // Mantém salvo localmente se o usuário não estiver autenticado no Supabase
+      addAuditLog('Mercado Pago', 'Atualização', 'Configurações de integração com Mercado Pago atualizadas (local + Vault).');
+    } catch (err: any) {
+      setVaultSynced(false);
+      setVaultError(err?.message || 'Não foi possível gravar no Vault do Supabase (salvo apenas localmente).');
+      addAuditLog('Mercado Pago', 'Atualização Local', 'Configurações salvas localmente; falha ao sincronizar Vault.');
+    } finally {
+      setSaving(false);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 4000);
     }
-    addAuditLog('Mercado Pago', 'Atualização', 'Configurações de integração com Mercado Pago atualizadas.');
-    setSaving(false);
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
   };
 
   const handleTestConnection = async () => {
@@ -505,8 +528,14 @@ export const MercadoPagoScreen: React.FC = () => {
               <span className="text-xs text-slate-500">
                 Suporta Checkout Pro oficial, PIX, Cartões e Boleto.
               </span>
-              <div className="flex items-center gap-3">
-                {saveSuccess && (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                {vaultError && (
+                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    {vaultError}
+                  </span>
+                )}
+                {saveSuccess && !vaultError && (
                   <span className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
                     <CheckCircle2 className="w-4 h-4" />
                     Salvo com sucesso{vaultSynced ? ' (local + Vault)' : ''}!

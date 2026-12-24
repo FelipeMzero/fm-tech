@@ -12,6 +12,7 @@ import {
 } from '../../lib/utils';
 import { OSFormModal } from '../os/OSFormModal';
 import { sendOSWhatsAppViaOpenWA } from '../../lib/openwaApi';
+import { isRealMercadoPagoUrl } from '../../lib/mercadopago';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
 import { OSPrintThermalModal } from '../os/OSPrintThermalModal';
 import { ISSNetModal } from '../os/ISSNetModal';
@@ -151,8 +152,20 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
       statusTemplates[os.status] ||
       `Sua Ordem de Serviço *${osCode}* (${equip}) está com o status: *${OS_STATUS_DETAILS[os.status]?.label.toUpperCase()}*. Valor Total: *${formatCurrency(os.total_amount)}*.`;
 
-    const paymentLinkText = (os.status === 'aguardando_pagamento' || (!os.invoiced && ['aprovado', 'finalizado'].includes(os.status)))
-      ? `\n\n💳 *Pagamento Online (Mercado Pago / PIX):*\n${os.mp_payment_url || trackingUrl}`
+    const needsPayment = os.status === 'aguardando_pagamento' || (!os.invoiced && ['aprovado', 'finalizado'].includes(os.status));
+    let validMpUrl = isRealMercadoPagoUrl(os.mp_payment_url) ? os.mp_payment_url : '';
+
+    if (needsPayment && !validMpUrl) {
+      const mpRes = await generateOSMercadoPagoLink(os.id).catch(() => ({ success: false, paymentUrl: undefined }));
+      if (mpRes.success && isRealMercadoPagoUrl(mpRes.paymentUrl)) {
+        validMpUrl = mpRes.paymentUrl!;
+      }
+    }
+
+    const paymentLinkText = needsPayment
+      ? validMpUrl
+        ? `\n\n💳 *Pagar Online (Cartão / PIX Mercado Pago):*\n${validMpUrl}`
+        : `\n\n💳 *Pagamento Online (PIX / Detalhes da OS):*\nAcesse o link acima para visualizar os dados de pagamento.`
       : '';
 
     const pixInfo = issuer.pix_key

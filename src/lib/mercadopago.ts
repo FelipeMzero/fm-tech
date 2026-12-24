@@ -184,6 +184,15 @@ export async function verifyMercadoPagoPayment(
   }
 }
 
+export function isRealMercadoPagoUrl(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('http')) return false;
+  // Rejeita URLs simuladas antigas que não existem no Mercado Pago
+  if (trimmed.includes('pref_fmtech_')) return false;
+  return trimmed.includes('mercadopago.com');
+}
+
 /**
  * Cria uma Preferência de Pagamento no Mercado Pago Checkout Pro
  * Endpoint Oficial: POST https://api.mercadopago.com/checkout/preferences
@@ -254,7 +263,7 @@ export async function createMercadoPagoPreference(
   try {
     const sb = getSupabaseClient();
     const { data: fnData, error: fnErr } = await sb.functions.invoke('mercadopago-checkout', {
-      body: { action: 'create_preference', payload },
+      body: { action: 'create_preference', accessToken: token || undefined, payload },
     });
     if (!fnErr && fnData?.success && fnData?.preferenceId) {
       const paymentUrl = isSandbox ? fnData.sandbox_init_point : fnData.init_point;
@@ -295,23 +304,18 @@ export async function createMercadoPagoPreference(
       } else {
         const err = await res.json().catch(() => ({}));
         console.warn('Mercado Pago API retornou erro:', err);
+        return {
+          success: false,
+          error: err.message || `Mercado Pago retornou erro (${res.status}). Verifique seu Access Token.`,
+        };
       }
     } catch (err) {
-      console.warn('Falha na chamada direta à API Mercado Pago, usando fallback seguro:', err);
+      console.warn('Falha na chamada direta à API Mercado Pago:', err);
     }
   }
 
-  // Fallback inteligente para demonstração / simulação caso não haja token cadastrado
-  const simPrefId = `pref_fmtech_${os.os_number}_${Date.now()}`;
-  const simUrl = isSandbox
-    ? `https://sandbox.mercadopago.com.br/checkout/v1/redirect?pref_id=${simPrefId}`
-    : `https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=${simPrefId}`;
-
   return {
-    success: true,
-    preferenceId: simPrefId,
-    paymentUrl: simUrl,
-    sandboxPaymentUrl: simUrl,
-    isSimulated: true,
+    success: false,
+    error: 'Não foi possível gerar o link oficial do Mercado Pago (verifique se a Edge Function mercadopago-checkout ou o Access Token está configurado).',
   };
 }

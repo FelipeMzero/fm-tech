@@ -31,7 +31,8 @@ import {
 } from './mockData';
 import {
   createMercadoPagoPreference,
-  testMercadoPagoConnection
+  testMercadoPagoConnection,
+  getMercadoPagoSettingsFromVault
 } from './mercadopago';
 import { generateSecureOSHash } from './utils';
 import { 
@@ -506,6 +507,27 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setAuditLogs(mappedLogs);
         localStorage.setItem(STORAGE_KEYS.AUDIT, JSON.stringify(mappedLogs));
       }
+      // Hidrata configurações do Mercado Pago a partir do Vault/Supabase
+      try {
+        const mpVault = await getMercadoPagoSettingsFromVault();
+        if (mpVault) {
+          setMercadoPago(prev => {
+            const merged: MercadoPagoSettings = {
+              ...prev,
+              ...(mpVault.public_key ? { public_key: mpVault.public_key } : {}),
+              sandbox: typeof mpVault.sandbox_mode === 'boolean' ? mpVault.sandbox_mode : prev.sandbox,
+              statement_descriptor: mpVault.statement_descriptor || prev.statement_descriptor,
+              notification_url: mpVault.notification_url || prev.notification_url,
+              enabled: prev.enabled || Boolean(mpVault.has_access_token),
+            };
+            localStorage.setItem(STORAGE_KEYS.MERCADOPAGO, JSON.stringify(merged));
+            return merged;
+          });
+        }
+      } catch {
+        // Ignora se RPC ainda não existir
+      }
+
       setLastSyncAt(new Date().toISOString());
     } catch (err) {
       console.warn('Erro ao carregar dados do Supabase:', err);

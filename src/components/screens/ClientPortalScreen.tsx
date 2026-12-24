@@ -13,6 +13,7 @@ import {
   extractOSToken
 } from '../../lib/utils';
 import { getSupabaseClient } from '../../lib/supabaseClient';
+import { isRealMercadoPagoUrl } from '../../lib/mercadopago';
 import { OSPrintA4Modal } from '../os/OSPrintA4Modal';
 import { 
   CheckCircle2, 
@@ -247,18 +248,18 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
     setLoadingMP(true);
 
     try {
-      if (currentOS.mp_payment_url) {
-        window.open(currentOS.mp_payment_url, '_blank');
+      if (isRealMercadoPagoUrl(currentOS.mp_payment_url)) {
+        window.open(currentOS.mp_payment_url!, '_blank');
         setLoadingMP(false);
         return;
       }
 
       const res = await generateOSMercadoPagoLink(currentOS.id);
       setLoadingMP(false);
-      if (res.success && res.paymentUrl) {
-        window.open(res.paymentUrl, '_blank');
+      if (res.success && isRealMercadoPagoUrl(res.paymentUrl)) {
+        window.open(res.paymentUrl!, '_blank');
       } else {
-        alert(res.error || 'Não foi possível iniciar o Checkout Pro do Mercado Pago.');
+        alert(res.error || 'Não foi possível iniciar o Checkout Pro do Mercado Pago. Utilize o PIX abaixo ou tente novamente.');
       }
     } catch (err: any) {
       setLoadingMP(false);
@@ -269,12 +270,12 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
   // Copiar link de pagamento do Mercado Pago
   const handleCopyPaymentLink = async () => {
     if (!currentOS) return;
-    let url = currentOS.mp_payment_url;
+    let url = isRealMercadoPagoUrl(currentOS.mp_payment_url) ? currentOS.mp_payment_url : undefined;
     if (!url) {
       setLoadingMP(true);
       const res = await generateOSMercadoPagoLink(currentOS.id);
       setLoadingMP(false);
-      if (res.success && res.paymentUrl) {
+      if (res.success && isRealMercadoPagoUrl(res.paymentUrl)) {
         url = res.paymentUrl;
       }
     }
@@ -282,6 +283,8 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
       navigator.clipboard.writeText(url);
       setCopiedPayLink(true);
       setTimeout(() => setCopiedPayLink(false), 2500);
+    } else {
+      alert('Link do Mercado Pago indisponível no momento. Copie o link da OS no topo da página.');
     }
   };
 
