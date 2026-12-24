@@ -248,9 +248,6 @@ export const App: React.FC = () => {
         onSuccess={() => {
           setActiveTab('dashboard');
         }}
-        onOpenSetup={() => {
-          setIsOpeningSetup(true);
-        }}
       />
     );
   }

@@ -6,18 +6,15 @@ import {
   ArrowRight, 
   AlertCircle, 
   ShieldCheck, 
-  Database, 
-  Settings,
   Eye,
   EyeOff
 } from 'lucide-react';
 
 interface LoginScreenProps {
   onSuccess: () => void;
-  onOpenSetup: () => void;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onOpenSetup }) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const { login, requestPasswordReset, sessionNotice, clearSessionNotice, issuer, supabaseConfig } = useAppStore();
 
   const [email, setEmail] = useState<string>(() => {
@@ -102,15 +99,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onOpenSetup
             <p className="text-[11px] text-slate-400 mt-0.5">Gestão de Assistência Técnica & OS</p>
           </div>
         </div>
-
-        <button
-          onClick={onOpenSetup}
-          className="text-xs text-slate-400 hover:text-orange-400 flex items-center gap-1.5 transition-colors p-1.5 rounded-lg hover:bg-slate-900 border border-slate-800"
-          title="Configurações do Supabase & Setup"
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>Setup</span>
-        </button>
       </div>
 
       {/* Login Box */}
@@ -255,14 +243,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, onOpenSetup
               {supabaseConfig.url ? 'Supabase Conectado' : 'Modo Offline'}
             </span>
           </div>
-
-          <button
-            onClick={onOpenSetup}
-            className="text-orange-400 hover:underline flex items-center gap-1"
-          >
-            <Database className="w-3 h-3" />
-            <span>Configurar Banco</span>
-          </button>
         </div>
       </div>
 
