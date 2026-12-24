@@ -558,6 +558,57 @@ export const ClientPortalScreen: React.FC<ClientPortalScreenProps> = ({
             </div>
           </div>
 
+          {/* Linha do Tempo Visual de Progresso */}
+          {currentOS.status !== 'cancelado' && (() => {
+            const stepMap: Record<string, number> = {
+              aberto: 0,
+              orcamento: 1,
+              aguardando_aprovacao: 1,
+              aprovado: 2,
+              aguardando_pecas: 2,
+              em_andamento: 2,
+              aguardando_pagamento: 3,
+              finalizado: 4,
+              entregue: 4,
+            };
+            const currentStep = stepMap[currentOS.status] ?? 0;
+            const steps = ['Recebido', 'Orçamento', 'Em Bancada', 'Pagamento', 'Concluído'];
+            return (
+              <div className="pt-2">
+                <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                  {steps.map((label, idx) => {
+                    const done = idx < currentStep;
+                    const active = idx === currentStep;
+                    return (
+                      <div key={label} className="space-y-1.5">
+                        <div
+                          className={`h-1.5 rounded-full transition-colors ${
+                            done
+                              ? 'bg-emerald-500'
+                              : active
+                                ? 'bg-sky-600'
+                                : 'bg-slate-200'
+                          }`}
+                        />
+                        <span
+                          className={`block text-[10px] sm:text-[11px] text-center truncate ${
+                            active
+                              ? 'font-bold text-sky-700'
+                              : done
+                                ? 'font-semibold text-emerald-700'
+                                : 'text-slate-400 font-medium'
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Stepper de Progresso em Tema Claro e 100% Responsivo */}
           <div className="pt-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
             {steps.map((st, i) => (

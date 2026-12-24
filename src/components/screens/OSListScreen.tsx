@@ -33,7 +33,9 @@ import {
   Copy,
   Check,
   Send,
-  FileText
+  FileText,
+  LayoutGrid,
+  List
 } from 'lucide-react';
 
 interface OSListScreenProps {
@@ -60,6 +62,10 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
   } = useAppStore();
 
   const [statusFilter, setStatusFilter] = useState<string>('todos');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>(() => {
+    return localStorage.getItem('fmtech_os_view_mode') === 'kanban' ? 'kanban' : 'list';
+  });
+  const [draggedOSId, setDraggedOSId] = useState<string | null>(null);
   const [editingOS, setEditingOS] = useState<ServiceOrder | null>(null);
   const [isNewOSOpen, setIsNewOSOpen] = useState<boolean>(false);
   const [printA4OS, setPrintA4OS] = useState<ServiceOrder | null>(null);
@@ -216,13 +222,48 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => setIsNewOSOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-lg text-xs font-semibold shadow-md transition-all self-start sm:self-auto"
-        >
-          <PlusCircle className="w-4 h-4" />
-          <span>Abrir Nova OS</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 shadow-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('list');
+                localStorage.setItem('fmtech_os_view_mode', 'list');
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                viewMode === 'list'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Lista</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('kanban');
+                localStorage.setItem('fmtech_os_view_mode', 'kanban');
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                viewMode === 'kanban'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Kanban</span>
+            </button>
+          </div>
+
+          <button
+            onClick={() => setIsNewOSOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-orange-600 hover:bg-orange-700 active:scale-95 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Abrir Nova OS</span>
+          </button>
+        </div>
       </div>
 
       {/* Barra de Filtros e Busca */}
@@ -267,8 +308,108 @@ export const OSListScreen: React.FC<OSListScreenProps> = ({
         </div>
       </div>
 
-      {/* Lista de Ordens de Serviço */}
-      {filteredOrders.length === 0 ? (
+          {viewMode === 'kanban' ? (
+        <div className="flex gap-3 overflow-x-auto pb-4 -mx-1 px-1">
+          {([
+            { id: 'orcamento', label: 'Orçamento' },
+            { id: 'aguardando_aprovacao', label: 'Aguard. Aprovação' },
+            { id: 'aguardando_pecas', label: 'Aguard. Peças' },
+            { id: 'em_andamento', label: 'Em Bancada' },
+            { id: 'aguardando_pagamento', label: 'Aguard. Pagamento' },
+            { id: 'finalizado', label: 'Finalizado / Pronto' },
+          ] as { id: OSStatus; label: string }[]).map((col) => {
+            const colOrders = filteredOrders.filter((o) => o.status === col.id);
+            const colTotal = colOrders.reduce((acc, o) => acc + (Number(o.total_amount) || 0), 0);
+
+            return (
+              <div
+                key={col.id}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (draggedOSId) {
+                    updateServiceOrder(draggedOSId, { status: col.id });
+                    setDraggedOSId(null);
+                  }
+                }}
+                className="w-72 shrink-0 bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 rounded-xl p-2.5 flex flex-col gap-2.5 min-h-[420px]"
+              >
+                <div className="flex items-center justify-between px-1 py-1 border-b border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">{col.label}</span>
+                    <span className="text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      {colOrders.length}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {formatCurrency(colTotal)}
+                  </span>
+                </div>
+
+                <div className="space-y-2 flex-1">
+                  {colOrders.map((os) => {
+                    const client = clients.find((c) => c.id === os.client_id) || os.client;
+                    return (
+                      <div
+                        key={os.id}
+                        draggable
+                        onDragStart={() => setDraggedOSId(os.id)}
+                        onDragEnd={() => setDraggedOSId(null)}
+                        className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-lg p-3 shadow-sm hover:border-orange-400/60 cursor-grab active:cursor-grabbing space-y-2 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono tabular-nums text-xs font-bold text-orange-600 dark:text-orange-400">
+                            #{os.os_number.toString().padStart(4, '0')}
+                          </span>
+                          <span className="font-mono tabular-nums text-xs font-semibold text-slate-800 dark:text-slate-100">
+                            {formatCurrency(os.total_amount)}
+                          </span>
+                        </div>
+
+                        <div>
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {os.equipment_type} {os.brand} {os.model}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {client?.name || 'Cliente'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={() => handleShareWhatsApp(os)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                            title="Enviar status / link de pagamento no WhatsApp"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>WhatsApp</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setEditingOS(os)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-orange-600 dark:hover:text-orange-400"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Abrir</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {colOrders.length === 0 && (
+                    <div className="h-24 border border-dashed border-slate-300/70 dark:border-slate-800 rounded-lg flex items-center justify-center text-[11px] text-slate-400">
+                      Arraste uma OS aqui
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : filteredOrders.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-800 rounded-xl p-12 text-center space-y-3">
           <Wrench className="w-10 h-10 text-slate-400 mx-auto" />
           <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">Nenhuma Ordem de Serviço encontrada</h3>

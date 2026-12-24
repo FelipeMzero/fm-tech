@@ -65,6 +65,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     .filter(o => o.estimated_delivery_date && !['entregue', 'cancelado'].includes(o.status))
     .slice(0, 6);
 
+  const avgTicket = serviceOrders.length > 0
+    ? serviceOrders.reduce((acc, o) => acc + (Number(o.total_amount) || 0), 0) / serviceOrders.length
+    : 0;
+  const completionRate = serviceOrders.length > 0
+    ? Math.round((completedOS.length / serviceOrders.length) * 100)
+    : 0;
+
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
       {/* Cabeçalho do Dashboard */}
@@ -234,6 +241,31 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               {formatCurrency(paidExpenses)}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Indicadores Operacionais Rápidos */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 px-4 py-3 rounded-xl flex items-center justify-between">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Ticket Médio por OS</span>
+          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white">
+            {formatCurrency(avgTicket)}
+          </span>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 px-4 py-3 rounded-xl flex items-center justify-between">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Taxa de Conclusão</span>
+          <span className="font-mono tabular-nums text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            {completionRate}%
+          </span>
+        </div>
+        <div
+          onClick={() => setActiveTab('clients')}
+          className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 px-4 py-3 rounded-xl flex items-center justify-between cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+        >
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Clientes Cadastrados</span>
+          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white">
+            {clients.length}
+          </span>
         </div>
       </div>
 
